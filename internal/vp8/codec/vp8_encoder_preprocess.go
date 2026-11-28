@@ -26,6 +26,24 @@ func (e *VP8Encoder) initPreprocessFrames(width int, height int) error {
 	return nil
 }
 
+// padSourceIfNeeded copies non-macroblock-aligned caller planes into the
+// encoder's pre-allocated padded frame buffer with visible-to-coded edge
+// replication and border extension, matching libvpx's YV12_BUFFER_CONFIG
+// source layout. Macroblock-aligned inputs (width and height multiples of 16)
+// already cover every full 16x16 luma and 8x8 chroma block and stay zero-copy.
+func (e *VP8Encoder) padSourceIfNeeded(source vp8enc.SourceImage) vp8enc.SourceImage {
+	if source.Width%16 == 0 && source.Height%16 == 0 {
+		return source
+	}
+	if e.preprocess.Img.Width != source.Width || e.preprocess.Img.Height != source.Height {
+		if err := e.preprocess.Resize(source.Width, source.Height, 32, 32); err != nil {
+			return source
+		}
+	}
+	vp8enc.CopySourceToFrameBuffer(&e.preprocess, source)
+	return vp8enc.SourceImageFromImage(&e.preprocess.Img)
+}
+
 func (e *VP8Encoder) ensureARNRBuffers(width int, height int) error {
 	if e.arnrScratch.Img.Width != width || e.arnrScratch.Img.Height != height {
 		if err := e.arnrScratch.Resize(width, height, 32, 32); err != nil {

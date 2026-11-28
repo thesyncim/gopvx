@@ -52,7 +52,7 @@ func (e *VP8Encoder) CollectFirstPassStats(src Image, pts uint64, duration uint6
 	if err := e.ensureFirstPassBuffers(src.Width, src.Height); err != nil {
 		return FirstPassFrameStats{}, err
 	}
-	srcImg := sourceImageFromImage(src)
+	srcImg := e.padSourceIfNeeded(sourceImageFromImage(src))
 	stats := e.computeFirstPassStats(srcImg, duration)
 
 	// Mirror libvpx vp8/encoder/firstpass.c "Copy the previous Last Frame
