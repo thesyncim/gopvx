@@ -170,8 +170,12 @@ func (e *VP9Encoder) prepareVP9InterBlockResidue(inter *vp9InterEncodeState,
 			miRows, miCols, miRow, miCol, bsize, mi, uvMode), false
 	}
 	if e.opts.AQMode == VP9AQComplexity {
-		mi.TxSize = e.pickVP9InterTxSize(inter, tile, miRows, miCols, miRow, miCol,
-			bsize, mi.TxSize, mi.SegmentID)
+		if inter.counts == nil && interDecision.txSize < common.TxSizes {
+			mi.TxSize = clampVP9TxSizeForBlock(interDecision.txSize, bsize)
+		} else {
+			mi.TxSize = e.pickVP9InterTxSize(inter, tile, miRows, miCols, miRow, miCol,
+				bsize, mi.TxSize, mi.SegmentID)
+		}
 		projectedRate := interDecision.rate
 		if _, coeffRate, hasTxResidue, ok := e.scoreVP9InterTxCandidate(inter,
 			miRows, miCols, miRow, miCol, bsize, mi.TxSize, true); ok && hasTxResidue {
@@ -205,8 +209,8 @@ func (e *VP9Encoder) prepareVP9InterBlockResidue(inter *vp9InterEncodeState,
 			// picker result also keeps the count pass and tile pass on the
 			// same decision without rerunning the residual-stat tx picker.
 			mi.TxSize = clampVP9TxSizeForBlock(interDecision.txSize, bsize)
-		} else if vp9InterUseDeepRDUsePartition && interDecision.txSize < common.TxSizes {
-			mi.TxSize = interDecision.txSize
+		} else if (inter.counts == nil || vp9InterUseDeepRDUsePartition) && interDecision.txSize < common.TxSizes {
+			mi.TxSize = clampVP9TxSizeForBlock(interDecision.txSize, bsize)
 		} else {
 			mi.TxSize = e.pickVP9InterTxSize(inter, tile, miRows, miCols, miRow, miCol,
 				bsize, mi.TxSize, mi.SegmentID)
@@ -232,7 +236,7 @@ func (e *VP9Encoder) prepareVP9InterBlockResidue(inter *vp9InterEncodeState,
 	// the full-RD path (vp9_rd_pick_inter_mode_sb) evaluates intra alongside the
 	// inter modes, which this secondary picker models. Gating on !useNonrd keeps
 	// the nonrd leaf decision untouched here.
-	if !inter.lossless && !forcedRef && !e.vp9InterUsesNonrdPickmode() {
+	if inter.counts != nil && !inter.lossless && !forcedRef && !e.vp9InterUsesNonrdPickmode() {
 		if intra, ok := e.pickVP9InterIntraMode(inter, tile, miRows, miCols,
 			miRow, miCol, bsize, mi.TxSize, interDecision.score); ok {
 			mi.Mode = intra.mode

@@ -513,7 +513,11 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 			header.IntraOnly, keyState, interState, header.RefreshFrameContext)
 		e.vp9PhaseEnd(vp9EncoderPhaseCount, countPhase)
 	}
-	if !e.vp9CountCodingPreserved && e.vp9CountLeafStoreOmitted {
+	needLeafCacheFallback := !e.vp9CountCodingPreserved
+	if !needLeafCacheFallback && denoiserCountStatePending && !isKey && !header.IntraOnly {
+		needLeafCacheFallback = !e.canCommitVP9DenoiserCountState(true, vp9ModeTreeInterSource, &seg)
+	}
+	if needLeafCacheFallback && e.vp9CountLeafStoreOmitted {
 		// The count walk skipped finalized leaf-cache stores because it
 		// predicted a packed write, but a mid-walk token-collection failure
 		// demoted the frame to the fallback write path. Re-run the count walk
@@ -652,6 +656,9 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 			denoiserCountStatePending = false
 			replayTokens = false
 			e.vp9TokenReplay = vp9TokenReplayState{}
+			if e.vp9CountCodingPreserved {
+				e.resetVP9EncoderCodingState(int(width), int(height))
+			}
 		}
 	}
 	tileSize, err := e.writeVP9FrameTiles(dst[tileStart:], miRows, miCols,

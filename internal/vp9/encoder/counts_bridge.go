@@ -23,6 +23,7 @@ func FrameCountsForDecoder(src *FrameCounts) vp9dec.FrameCounts {
 		return dst
 	}
 	dst.YMode = src.YMode
+	dst.UvMode = src.UvMode
 	dst.Partition = src.Partition
 	dst.SwitchableInterp = src.SwitchableInterp
 	dst.InterMode = src.InterMode

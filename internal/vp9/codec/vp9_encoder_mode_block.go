@@ -321,7 +321,7 @@ func (e *VP9Encoder) writeVP9ModeBlock(bw *bitstream.Writer, miRows, miCols, miR
 					miRow, miCol, reconBsize, tile, &cur, seg, forcedRefFrame, forcedRef,
 					txMode, false)
 			}
-			interDecisionValid = true
+			interDecisionValid = interDecision.intra || interDecision.refFrame > vp9dec.IntraFrame
 			segID = vp9EncoderMiSegmentID(&cur)
 			segmentSkip = vp9dec.SegFeatureActive(seg, segID, vp9dec.SegLvlSkip)
 			if hasResidue {
@@ -462,7 +462,7 @@ func (e *VP9Encoder) writeVP9ModeBlock(bw *bitstream.Writer, miRows, miCols, miR
 				countVP9SwitchableInterp(counts, above, left, cur.InterpFilter)
 			}
 		} else {
-			countVP9InterIntraMode(counts, bsize, cur.Mode, &cur.Bmi)
+			countVP9InterIntraMode(counts, bsize, cur.Mode, uvMode, &cur.Bmi)
 		}
 		// Compile-elided per-block ground-truth probe (govpx_oracle_trace builds
 		// only; silent unless GOVPX_GT_TRACE is set). Fire once per leaf on the

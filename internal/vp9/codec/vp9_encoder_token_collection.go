@@ -43,6 +43,7 @@ func (e *VP9Encoder) vp9CountTokenCollectionEligible(miRows, miCols, tileRows, t
 	return e != nil && vp9ModeTreeCollectsTokens(kind) &&
 		miRows > 0 && miCols > 0 &&
 		!e.svc.UseSvc && !e.vp9CountTokenCollectDisabled &&
+		!(kind == vp9ModeTreeInterSource && e.vp9ActiveSegmentMapCodingChooser()) &&
 		e.sf.TxSizeSearchMethod != UseFullRD &&
 		tileRows > 0 && tileRows <= encoder.TokenStageMaxTileRows &&
 		tileCols > 0 && tileCols <= encoder.TokenStageMaxTileCols

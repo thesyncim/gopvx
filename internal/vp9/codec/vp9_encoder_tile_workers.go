@@ -1917,6 +1917,11 @@ func addVP9FrameCounts(dst *encoder.FrameCounts, src *encoder.FrameCounts) {
 			dst.YMode[i][j] += src.YMode[i][j]
 		}
 	}
+	for i := range dst.UvMode {
+		for j := range dst.UvMode[i] {
+			dst.UvMode[i][j] += src.UvMode[i][j]
+		}
+	}
 	for i := range dst.Partition {
 		for j := range dst.Partition[i] {
 			dst.Partition[i][j] += src.Partition[i][j]

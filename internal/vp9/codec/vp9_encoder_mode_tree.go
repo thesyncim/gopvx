@@ -605,6 +605,11 @@ func (e *VP9Encoder) pickVP9BlockSizeForRegion(miRows, miCols, miRow, miCol int,
 			miRow, miCol, root))
 	}
 	if kind == vp9ModeTreeInterSource && inter != nil {
+		if inter.counts == nil {
+			if cached, ok := e.lookupVP9KeyframePartitionDecision(miRow, miCol, root); ok {
+				return cached
+			}
+		}
 		// SEARCH->WRITE replay: once the deep full-RD recursion has committed
 		// this SB's partition tree, descend exactly that tree. A hit returns the
 		// search's committed child size; the root's first visit (count pre-pass)
@@ -620,10 +625,16 @@ func (e *VP9Encoder) pickVP9BlockSizeForRegion(miRows, miCols, miRow, miCol int,
 			target = edgeSize
 		}
 	}
+	commitInterTarget := func(res common.BlockSize) common.BlockSize {
+		if kind == vp9ModeTreeInterSource && inter != nil && inter.counts != nil {
+			e.storeVP9KeyframePartitionDecision(miRow, miCol, root, res)
+		}
+		return res
+	}
 	if vp9ModeTreeUsesInterSegmentMap(kind) && e.vp9DynamicSegmentMapActive() {
 		if activeMapSize, ok := e.pickVP9SegmentMapPartitionBlockSize(
 			miRows, miCols, miRow, miCol, root, nil, inter); ok {
-			return activeMapSize
+			return commitInterTarget(activeMapSize)
 		}
 	}
 	if kind != vp9ModeTreeInterSource || inter == nil || target != root {
@@ -631,13 +642,13 @@ func (e *VP9Encoder) pickVP9BlockSizeForRegion(miRows, miCols, miRow, miCol int,
 			e.sf.PartitionSearchType == MlBasedPartition &&
 			(root == common.Block64x64 || root == common.Block32x32 ||
 				root == common.Block16x16 || root == common.Block8x8) {
-			return e.pickVP9InterPartitionBlockSize(inter, tile,
-				partitionProbs, miRows, miCols, miRow, miCol, root)
+			return commitInterTarget(e.pickVP9InterPartitionBlockSize(inter, tile,
+				partitionProbs, miRows, miCols, miRow, miCol, root))
 		}
-		return target
+		return commitInterTarget(target)
 	}
-	return e.pickVP9InterPartitionBlockSize(inter, tile,
-		partitionProbs, miRows, miCols, miRow, miCol, root)
+	return commitInterTarget(e.pickVP9InterPartitionBlockSize(inter, tile,
+		partitionProbs, miRows, miCols, miRow, miCol, root))
 }
 
 func (e *VP9Encoder) pickVP9SegmentMapPartitionBlockSize(miRows, miCols, miRow, miCol int,
