@@ -112,7 +112,7 @@ func (e *VP9Encoder) vp9PrepareCyclicRefreshFrame(isKey, intraOnly, showFrame bo
 		FrameIsKey:        false,
 		FrameIsIntraOnly:  false,
 		TemporalLayerID:   0,
-		ResizePending:     e.cyclicResizeFramePending,
+		ResizePending:     e.cyclicResizeState == vp9CyclicResizeActiveForFrame,
 		HighSourceSad:     e.rc.highSourceSAD,
 		ScreenContent:     screen,
 		NoiseLevelMedium:  noiseMedium,

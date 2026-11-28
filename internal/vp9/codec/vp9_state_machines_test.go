@@ -116,3 +116,37 @@ func TestVP9AutoAltRefErrorRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestVP9DenoiserReenableTriggersPendingReset(t *testing.T) {
+	enc, err := NewVP9Encoder(VP9EncoderOptions{
+		Width:            16,
+		Height:           16,
+		Quantizer:        32,
+		NoiseSensitivity: 2,
+	})
+	if err != nil {
+		t.Fatalf("NewVP9Encoder: %v", err)
+	}
+	defer enc.Close()
+
+	img := image.NewYCbCr(image.Rect(0, 0, 16, 16), image.YCbCrSubsampleRatio420)
+	_ = enc.prepareVP9DenoiserSource(img)
+	enc.denoiser.phase = vp9DenoiserRunning
+
+	// Disable and re-enable via prepareVP9DenoiserSource: must transition to PendingReset.
+	enc.denoiser.setSensitivity(0)
+	enc.opts.NoiseSensitivity = 2
+	_ = enc.prepareVP9DenoiserSource(img)
+	if enc.denoiser.phase != vp9DenoiserPendingReset {
+		t.Fatalf("denoiser.phase after disable->reenable = %v, want PendingReset", enc.denoiser.phase)
+	}
+}
+
+func TestVP9DecoderTileWorkerPoolDoubleShutdownNoPanic(t *testing.T) {
+	p := newVP9DecoderTileWorkerPool(2)
+	if p == nil {
+		t.Fatal("newVP9DecoderTileWorkerPool(2) = nil")
+	}
+	p.shutdown()
+	p.shutdown() // must be idempotent, no close-of-closed-channel panic
+}

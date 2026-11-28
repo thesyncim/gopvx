@@ -262,13 +262,10 @@ type VP9Encoder struct {
 	cyclicPostIsInter []uint8
 	cyclicPostMvRow   []int16
 	cyclicPostMvCol   []int16
-	// cyclicResizePending mirrors libvpx cpi->resize_pending for cyclic
-	// refresh: set by applyVP9ResolutionChange (SetRealtimeTarget resize)
-	// and latched into cyclicResizeFramePending for the next encode.
-	cyclicResizePending bool
-	// cyclicResizeFramePending is true only on the first encoded frame
-	// after a resize (setup ResetResize + postencode forced GF).
-	cyclicResizeFramePending    bool
+	// cyclicResizeState mirrors libvpx cpi->resize_pending for cyclic
+	// refresh: Pending after applyVP9ResolutionChange, latched to
+	// ActiveForFrame on the first post-resize inter show frame, then Idle.
+	cyclicResizeState           vp9CyclicResizeState
 	vp9TokenFrame               encoder.TokenFrameBuffer
 	vp9TokenCollect             vp9TokenCollectState
 	vp9TokenReplay              vp9TokenReplayState
@@ -581,6 +578,14 @@ type vp9EncoderBlockCoeffScratch struct {
 	// the TX_8X8 / TX_4X4 paths fit within this allocation too.
 	blockYrd [16384]int16
 }
+
+type vp9CyclicResizeState uint8
+
+const (
+	vp9CyclicResizeIdle           vp9CyclicResizeState = iota // no pending resize
+	vp9CyclicResizePending                                    // resize occurred; waiting for first inter show frame
+	vp9CyclicResizeActiveForFrame                             // active on current inter show frame
+)
 
 type vp9AutoAltRefState uint8
 

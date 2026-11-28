@@ -28,6 +28,14 @@ const (
 	vp9DenoiserAvgAltRef
 )
 
+type vp9DenoiserPhase uint8
+
+const (
+	vp9DenoiserUnallocated  vp9DenoiserPhase = iota // buffers not yet allocated
+	vp9DenoiserPendingReset                         // buffers allocated; reset running averages on next frame
+	vp9DenoiserRunning                              // buffers allocated and running averages active
+)
+
 type vp9DenoiserState struct {
 	source       image.YCbCr
 	runningAvg   [4]image.YCbCr
@@ -37,8 +45,7 @@ type vp9DenoiserState struct {
 	height      int
 	sensitivity int8
 	level       int8
-	allocated   bool
-	reset       bool
+	phase       vp9DenoiserPhase
 }
 
 func (d *vp9DenoiserState) setSensitivity(level int8) {
@@ -47,8 +54,8 @@ func (d *vp9DenoiserState) setSensitivity(level int8) {
 		d.level = vp9DenoiserLowLow
 		return
 	}
-	if d.sensitivity == 0 {
-		d.reset = true
+	if d.sensitivity == 0 && d.phase == vp9DenoiserRunning {
+		d.phase = vp9DenoiserPendingReset
 	}
 	d.sensitivity = level
 	d.level = vp9DenoiserLevelForSensitivity(level)
@@ -57,7 +64,9 @@ func (d *vp9DenoiserState) setSensitivity(level int8) {
 func (d *vp9DenoiserState) disable() {
 	d.sensitivity = 0
 	d.level = vp9DenoiserLowLow
-	d.reset = true
+	if d.phase == vp9DenoiserRunning {
+		d.phase = vp9DenoiserPendingReset
+	}
 }
 
 func vp9DenoiserLevelForSensitivity(level int8) int8 {
@@ -75,7 +84,7 @@ func vp9DenoiserLevelForSensitivity(level int8) int8 {
 
 func (d *vp9DenoiserState) ensure(width, height int) {
 	d.setSensitivity(d.sensitivity)
-	if d.allocated && d.width == width && d.height == height {
+	if d.phase != vp9DenoiserUnallocated && d.width == width && d.height == height {
 		return
 	}
 	rect := image.Rect(0, 0, width, height)
@@ -86,12 +95,11 @@ func (d *vp9DenoiserState) ensure(width, height int) {
 	d.mcRunningAvg = *image.NewYCbCr(rect, image.YCbCrSubsampleRatio420)
 	d.width = width
 	d.height = height
-	d.allocated = true
-	d.reset = true
+	d.phase = vp9DenoiserPendingReset
 }
 
 func (d *vp9DenoiserState) active() bool {
-	return d != nil && d.allocated && d.sensitivity > 0 &&
+	return d != nil && d.phase != vp9DenoiserUnallocated && d.sensitivity > 0 &&
 		d.level > vp9DenoiserLowLow
 }
 
@@ -99,7 +107,7 @@ func (e *VP9Encoder) prepareVP9DenoiserSource(img *image.YCbCr) *image.YCbCr {
 	if e == nil || e.opts.NoiseSensitivity <= 0 {
 		return img
 	}
-	e.denoiser.sensitivity = e.opts.NoiseSensitivity
+	e.denoiser.setSensitivity(e.opts.NoiseSensitivity)
 	e.denoiser.ensure(e.opts.Width, e.opts.Height)
 	if e.noiseEstimate.Enabled {
 		e.denoiser.level = vp9DenoiserLevelForNoiseEstimate(
@@ -177,12 +185,12 @@ func (e *VP9Encoder) finishVP9DenoiserFrame(header *vp9dec.UncompressedHeader, s
 	if e == nil || header == nil || src == nil || !e.denoiser.active() {
 		return
 	}
-	if header.FrameType == common.KeyFrame || header.IntraOnly || e.denoiser.reset {
+	if header.FrameType == common.KeyFrame || header.IntraOnly || e.denoiser.phase == vp9DenoiserPendingReset {
 		for idx := vp9DenoiserAvgLast; idx <= vp9DenoiserAvgAltRef; idx++ {
 			copyVP9LookaheadImage(&e.denoiser.runningAvg[idx], src,
 				e.opts.Width, e.opts.Height)
 		}
-		e.denoiser.reset = false
+		e.denoiser.phase = vp9DenoiserRunning
 		return
 	}
 	intra := &e.denoiser.runningAvg[vp9DenoiserAvgIntra]
@@ -215,7 +223,7 @@ func (e *VP9Encoder) applyVP9DenoiserToInterBlock(inter *vp9InterEncodeState,
 ) {
 	if e == nil || inter == nil || !e.denoiser.active() ||
 		e.denoiser.level <= vp9DenoiserLowLow ||
-		e.denoiser.reset ||
+		e.denoiser.phase == vp9DenoiserPendingReset ||
 		decision.isCompound || decision.refFrame <= vp9dec.IntraFrame ||
 		bsize >= common.BlockSizes {
 		return

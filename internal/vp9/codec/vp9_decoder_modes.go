@@ -825,7 +825,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictBlock(
 	// case): resolve the reference frame once instead of 3x per block and avoid
 	// 6 per-block integer divisions for dstRows/srcRows.
 	if nrefs == 1 && mi.SbType >= common.Block8x8 &&
-		!d.predictLumaOnly && !d.predictChromaOnly && d.predictChromaPlane == 0 {
+		d.predictPlaneMode == vp9PredictAllPlanes {
 		refSlot, ok := vp9dec.InterReferenceSlot(hdr, mi.RefFrame[0])
 		if !ok {
 			return false
@@ -1022,13 +1022,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictBlock(
 		// (vp9_build_inter_predictors_sbuv) is deferred until the
 		// committed mode is encoded.
 		// libvpx: vp9/encoder/vp9_pickmode.c:2336.
-		if d.predictLumaOnly && plane > 0 {
-			continue
-		}
-		if d.predictChromaOnly && plane == 0 {
-			continue
-		}
-		if d.predictChromaPlane != 0 && plane != int(d.predictChromaPlane) {
+		if !d.predictPlaneMode.allowsPlane(plane) {
 			continue
 		}
 		pd := &d.planes[plane]

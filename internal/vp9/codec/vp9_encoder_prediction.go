@@ -203,9 +203,7 @@ func (e *VP9Encoder) predictVP9InterBlockLumaToScratch(inter *vp9InterEncodeStat
 	predictor.refFramesView = &e.refFrames
 	predictor.setVP9PhaseStats(e.vp9PhaseStats())
 	predictor.unsupportedReconstruct = false
-	predictor.predictLumaOnly = false
-	predictor.predictChromaOnly = false
-	predictor.predictChromaPlane = 0
+	predictor.predictPlaneMode = vp9PredictAllPlanes
 	hdr := &e.interPredHdrScratch
 	hdr.Width = uint32(e.opts.Width)
 	hdr.Height = uint32(e.opts.Height)
@@ -224,9 +222,7 @@ func (e *VP9Encoder) predictVP9InterBlockLumaToScratch(inter *vp9InterEncodeStat
 	e.interPredictScratch = predictor.interPredictScratch
 	predictor.refFramesView = nil
 	predictor.setVP9PhaseStats(nil)
-	predictor.predictLumaOnly = false
-	predictor.predictChromaOnly = false
-	predictor.predictChromaPlane = 0
+	predictor.predictPlaneMode = vp9PredictAllPlanes
 	return ok && !predictor.unsupportedReconstruct
 }
 
@@ -459,10 +455,10 @@ func (e *VP9Encoder) predictVP9InterBlockChromaPlane(inter *vp9InterEncodeState,
 		bsize, mi, plane) {
 		return true
 	}
-	e.interPred().predictChromaPlane = int8(plane)
+	e.interPred().predictPlaneMode = vp9PredictPlaneModeForChroma(plane)
 	ok := e.predictVP9InterBlockOpts(inter, miRows, miCols, miRow, miCol,
 		bsize, mi, false, true)
-	e.interPred().predictChromaPlane = 0
+	e.interPred().predictPlaneMode = vp9PredictAllPlanes
 	return ok
 }
 
@@ -685,8 +681,16 @@ func (e *VP9Encoder) predictVP9InterBlockOpts(inter *vp9InterEncodeState,
 	predictor.refFramesView = &e.refFrames
 	predictor.setVP9PhaseStats(e.vp9PhaseStats())
 	predictor.unsupportedReconstruct = false
-	predictor.predictLumaOnly = lumaOnly
-	predictor.predictChromaOnly = chromaOnly
+	switch {
+	case predictor.predictPlaneMode == vp9PredictChromaU || predictor.predictPlaneMode == vp9PredictChromaV:
+		// Preserve single-chroma-plane selection set by caller.
+	case lumaOnly:
+		predictor.predictPlaneMode = vp9PredictLumaOnly
+	case chromaOnly:
+		predictor.predictPlaneMode = vp9PredictChromaAll
+	default:
+		predictor.predictPlaneMode = vp9PredictAllPlanes
+	}
 	// hdr is persistent scratch: reconstructVP9InterPredictBlock only reads
 	// it (Width/Height, InterRef, AllowHighPrecisionMv, InterpFilter) and
 	// nothing retains the pointer, so reusing one header avoids re-zeroing
@@ -711,8 +715,7 @@ func (e *VP9Encoder) predictVP9InterBlockOpts(inter *vp9InterEncodeState,
 	predictor.setVP9PhaseStats(nil)
 	// Reset flags so subsequent callers that don't explicitly select planes get
 	// the full 3-plane reconstruction.
-	predictor.predictLumaOnly = false
-	predictor.predictChromaOnly = false
+	predictor.predictPlaneMode = vp9PredictAllPlanes
 	return ok && !predictor.unsupportedReconstruct
 }
 

@@ -25,7 +25,7 @@ func (e *VP9Encoder) vp9CyclicRefreshPostencodeFromMiGrid(
 	if n <= 0 {
 		return nil, res
 	}
-	resizePending := e.cyclicResizeFramePending
+	resizePending := e.cyclicResizeState == vp9CyclicResizeActiveForFrame
 	isInter := buffersEnsureUint8(&e.cyclicPostIsInter, n)
 	mvRow := buffersEnsureInt16(&e.cyclicPostMvRow, n)
 	mvCol := buffersEnsureInt16(&e.cyclicPostMvCol, n)
@@ -53,7 +53,7 @@ func (e *VP9Encoder) vp9CyclicRefreshPostencodeFromMiGrid(
 	}
 	res = e.cyclicAQ.Postencode(encoder.CyclicRefreshPostencodeArgs{
 		UseSVC:                      false,
-		ExtRefreshFrameFlagsPending: e.extRefresh.flagsPending,
+		ExtRefreshFrameFlagsPending: e.extRefresh.flagsPending(),
 		GfCBRBoostPct:               e.opts.GFCBRBoostPct,
 		ResizePending:               resizePending,
 		RefreshGoldenFrame:          logicalRefreshFlags&(1<<vp9GoldenRefSlot) != 0,
@@ -105,10 +105,11 @@ func (e *VP9Encoder) vp9LatchCyclicResizeForFrame(isKey, intraOnly bool) {
 	if e == nil {
 		return
 	}
-	e.cyclicResizeFramePending = false
-	if e.cyclicResizePending && !isKey && !intraOnly {
-		e.cyclicResizeFramePending = true
-		e.cyclicResizePending = false
+	if e.cyclicResizeState == vp9CyclicResizeActiveForFrame {
+		e.cyclicResizeState = vp9CyclicResizeIdle
+	}
+	if e.cyclicResizeState == vp9CyclicResizePending && !isKey && !intraOnly {
+		e.cyclicResizeState = vp9CyclicResizeActiveForFrame
 	}
 }
 

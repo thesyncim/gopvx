@@ -200,18 +200,15 @@ func TestVP9CyclicRefreshResizePendingLatch(t *testing.T) {
 	if err := enc.SetRealtimeTarget(RealtimeTarget{Width: w1, Height: h1}); err != nil {
 		t.Fatalf("SetRealtimeTarget resize: %v", err)
 	}
-	if !enc.cyclicResizePending {
-		t.Fatal("cyclicResizePending false after resize, want true until first inter")
+	if enc.cyclicResizeState != vp9CyclicResizePending {
+		t.Fatalf("cyclicResizeState = %v after resize, want Pending until first inter", enc.cyclicResizeState)
 	}
 	srcKey := vp9test.NewYCbCr(w1, h1, 96, 128, 128)
 	if _, err := enc.EncodeInto(srcKey, dst); err != nil {
 		t.Fatalf("post-resize key: %v", err)
 	}
-	if !enc.cyclicResizePending {
-		t.Fatal("cyclicResizePending cleared on key, want latched through to first inter")
-	}
-	if enc.cyclicResizeFramePending {
-		t.Fatal("cyclicResizeFramePending set on key, want only on first inter")
+	if enc.cyclicResizeState != vp9CyclicResizePending {
+		t.Fatalf("cyclicResizeState = %v on key, want Pending latched through to first inter", enc.cyclicResizeState)
 	}
 	const sentinel uint8 = 200
 	for i := range enc.cyclicAQ.ConsecZeroMV {
@@ -221,8 +218,8 @@ func TestVP9CyclicRefreshResizePendingLatch(t *testing.T) {
 	if _, err := enc.EncodeInto(srcInterNew, dst); err != nil {
 		t.Fatalf("post-resize inter: %v", err)
 	}
-	if enc.cyclicResizePending || enc.cyclicResizeFramePending {
-		t.Fatal("resize pending flags still set after first inter at new size")
+	if enc.cyclicResizeState != vp9CyclicResizeIdle {
+		t.Fatalf("cyclicResizeState = %v after first inter at new size, want Idle", enc.cyclicResizeState)
 	}
 	sentinelLeft := 0
 	for _, v := range enc.cyclicAQ.ConsecZeroMV {

@@ -215,12 +215,19 @@ func (e *VP8Encoder) assignInterFrameStaticSegments(src vp8enc.SourceImage, rows
 	return e.assignInterFrameStaticSegmentsForQuantizer(src, rows, cols, modes, e.rc.currentQuantizer)
 }
 
+type vp8CyclicRefreshRecodePhase uint8
+
+const (
+	vp8CyclicRefreshRecodeUninitialized vp8CyclicRefreshRecodePhase = iota
+	vp8CyclicRefreshRecodeDisabled
+	vp8CyclicRefreshRecodeEnabledUnseeded
+	vp8CyclicRefreshRecodeSeeded
+	vp8CyclicRefreshRecodeMapLive
+)
+
 type interFrameCyclicRefreshRecodeState struct {
 	segmentation vp8enc.SegmentationConfig
-	initialized  bool
-	seeded       bool
-	enabled      bool
-	mapLive      bool
+	phase        vp8CyclicRefreshRecodePhase
 	nextIndex    int
 	q            int
 }
@@ -229,34 +236,44 @@ func newInterFrameCyclicRefreshRecodeState(q int) interFrameCyclicRefreshRecodeS
 	return interFrameCyclicRefreshRecodeState{q: q}
 }
 
+func (s *interFrameCyclicRefreshRecodeState) isEnabled() bool {
+	return s != nil && s.phase >= vp8CyclicRefreshRecodeEnabledUnseeded
+}
+
+func (s *interFrameCyclicRefreshRecodeState) isMapLive() bool {
+	return s != nil && s.phase == vp8CyclicRefreshRecodeMapLive
+}
+
 func (e *VP8Encoder) interFrameCyclicRefreshSegmentationForRecode(state *interFrameCyclicRefreshRecodeState, refreshGolden bool) (vp8enc.SegmentationConfig, bool) {
 	if state == nil {
 		segmentation := e.cyclicRefreshSegmentationConfig(refreshGolden)
 		return segmentation, segmentation.Enabled
 	}
-	if !state.initialized {
-		state.initialized = true
+	if state.phase == vp8CyclicRefreshRecodeUninitialized {
 		state.nextIndex = e.cyclicRefreshIndex
 		state.segmentation = e.cyclicRefreshSegmentationConfigForQuantizer(refreshGolden, state.q)
-		state.enabled = state.segmentation.Enabled
+		if state.segmentation.Enabled {
+			state.phase = vp8CyclicRefreshRecodeEnabledUnseeded
+		} else {
+			state.phase = vp8CyclicRefreshRecodeDisabled
+		}
 	}
-	return state.segmentation, state.enabled
+	return state.segmentation, state.isEnabled()
 }
 
 func (e *VP8Encoder) prepareInterFrameCyclicRefreshSegmentsForRecode(state *interFrameCyclicRefreshRecodeState, src vp8enc.SourceImage, rows int, cols int, modes []vp8enc.InterFrameMacroblockMode) int {
 	if state == nil {
 		return e.assignInterFrameStaticSegments(src, rows, cols, modes)
 	}
-	if !state.seeded {
+	if state.phase == vp8CyclicRefreshRecodeEnabledUnseeded {
 		state.nextIndex = e.assignInterFrameStaticSegmentsForQuantizer(src, rows, cols, modes, state.q)
-		state.seeded = true
-		return state.nextIndex
+		state.phase = vp8CyclicRefreshRecodeSeeded
 	}
 	return state.nextIndex
 }
 
 func (e *VP8Encoder) updateInterFrameCyclicRefreshAttemptMapForRecode(state *interFrameCyclicRefreshRecodeState, rows int, cols int, modes []vp8enc.InterFrameMacroblockMode) {
-	if state == nil || !state.enabled {
+	if !state.isEnabled() {
 		return
 	}
 	count := rows * cols
@@ -264,7 +281,7 @@ func (e *VP8Encoder) updateInterFrameCyclicRefreshAttemptMapForRecode(state *int
 		return
 	}
 	updateCyclicRefreshMapFromInterFrame(modes[:count], e.cyclicRefreshAttemptMap[:count])
-	state.mapLive = true
+	state.phase = vp8CyclicRefreshRecodeMapLive
 }
 
 func (e *VP8Encoder) assignInterFrameStaticSegmentsForQuantizer(src vp8enc.SourceImage, rows int, cols int, modes []vp8enc.InterFrameMacroblockMode, q int) int {
