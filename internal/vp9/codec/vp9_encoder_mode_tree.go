@@ -454,6 +454,23 @@ func (e *VP9Encoder) writeVP9ModesSb(bw *bitstream.Writer, miRows, miCols, miRow
 		target = common.SubsizeLookup[common.PartitionSplit][bsize]
 	}
 	partition := common.PartitionLookup[bsl][target]
+	// Enforce VP9's (hasRows, hasCols) partition syntax grammar so the encoder
+	// can never emit a partition that ReadPartition cannot decode (e.g.
+	// PartitionNone on a clipped edge where !hasRows || !hasCols).
+	hasRows := miRow+bs < miRows
+	hasCols := miCol+bs < miCols
+	switch {
+	case !hasRows && !hasCols:
+		partition = common.PartitionSplit
+	case !hasRows && hasCols:
+		if partition != common.PartitionHorz {
+			partition = common.PartitionSplit
+		}
+	case hasRows && !hasCols:
+		if partition != common.PartitionVert {
+			partition = common.PartitionSplit
+		}
+	}
 	counts := vp9EncodeCountsForState(key, inter)
 	if counts != nil {
 		e.stageVP9PackedPartition(partition)
@@ -639,11 +656,24 @@ func (e *VP9Encoder) pickVP9BlockSizeForRegion(miRows, miCols, miRow, miCol int,
 	}
 	if kind != vp9ModeTreeInterSource || inter == nil || target != root {
 		if kind == vp9ModeTreeInterSource && inter != nil &&
-			e.sf.PartitionSearchType == MlBasedPartition &&
-			(root == common.Block64x64 || root == common.Block32x32 ||
-				root == common.Block16x16 || root == common.Block8x8) {
-			return commitInterTarget(e.pickVP9InterPartitionBlockSize(inter, tile,
-				partitionProbs, miRows, miCols, miRow, miCol, root))
+			e.sf.PartitionSearchType == MlBasedPartition {
+			if root == common.Block64x64 || root == common.Block32x32 ||
+				root == common.Block16x16 {
+				if mlCtx := e.vp9MLPickPartitionEntry(inter, miRows, miCols,
+					miRow, miCol); mlCtx != nil {
+					if picked, ok := e.vp9NonrdPickPartition(mlCtx, miRows,
+						miCols, miRow, miCol, root); ok {
+						return commitInterTarget(picked)
+					}
+					if picked, ok := e.vp9NonrdPickPartitionRDFallback(
+						inter, tile, partitionProbs, miRows, miCols,
+						miRow, miCol, root); ok {
+						return commitInterTarget(picked)
+					}
+				}
+			} else if root == common.Block8x8 {
+				return commitInterTarget(root)
+			}
 		}
 		return commitInterTarget(target)
 	}

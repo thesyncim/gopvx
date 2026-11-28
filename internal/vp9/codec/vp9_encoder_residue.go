@@ -216,6 +216,16 @@ func (e *VP9Encoder) prepareVP9InterBlockResidue(inter *vp9InterEncodeState,
 				bsize, mi.TxSize, mi.SegmentID)
 		}
 	}
+	if inter.lossless {
+		mi.TxSize = common.Tx4x4
+	} else if txMode != common.TxModeSelect && txMode < common.TxModes {
+		// When the frame does not signal per-block tx_size (TxMode != TxModeSelect),
+		// libvpx clamps inter blocks to min(tx_mode_to_biggest_tx_size[tx_mode],
+		// max_txsize_lookup[sb_type]). Pin mi.TxSize BEFORE residual quantization
+		// so the compact qcoeff/EOB sidecar is laid out at the exact transform size
+		// that WriteCoefSbFromArgs will pack.
+		mi.TxSize = min(common.TxModeToBiggestTxSize[txMode], common.MaxTxsizeLookup[mi.SbType])
+	}
 	// libvpx pins sub-8x8 leaves to TX_4X4 BEFORE the residual encode:
 	// vp9_pick_inter_mode_sub8x8 sets mi->tx_size = TX_4X4 (vp9_pickmode.c:2801,
 	// 2984) and encode_superblock transforms/tokenizes at that size. bsize here
