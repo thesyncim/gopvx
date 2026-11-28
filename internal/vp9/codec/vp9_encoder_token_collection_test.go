@@ -133,7 +133,7 @@ func TestVP9FinalInterLeafDecisionOmissionRequiresPurePackEnvelope(t *testing.T)
 		}},
 		{name: "svc", set: func(e *VP9Encoder, _ *vp9InterEncodeState) { e.svc.UseSvc = true }},
 		{name: "denoiser", set: func(e *VP9Encoder, _ *vp9InterEncodeState) {
-			e.denoiser.allocated = true
+			e.denoiser.phase = vp9DenoiserRunning
 			e.denoiser.sensitivity = 2
 			e.denoiser.level = vp9DenoiserMedium
 		}},
@@ -164,7 +164,7 @@ func TestVP9FinalInterLeafDecisionOmissionRequiresPurePackEnvelope(t *testing.T)
 func TestVP9DenoiserCountStateCommitRequiresAllLeafReplay(t *testing.T) {
 	e := &VP9Encoder{}
 	e.opts.NoiseSensitivity = 2
-	e.denoiser.allocated = true
+	e.denoiser.phase = vp9DenoiserRunning
 	e.denoiser.sensitivity = 2
 	e.denoiser.level = vp9DenoiserMedium
 	e.vp9CountCodingPreserved = true

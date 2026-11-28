@@ -712,7 +712,7 @@ func (p *vp9DecoderTileWorkerPool) workerLoop(worker int) {
 }
 
 func (p *vp9DecoderTileWorkerPool) shutdown() {
-	if p == nil {
+	if p == nil || p.helperCount <= 0 {
 		return
 	}
 	close(p.shutdownCh)
@@ -1143,9 +1143,7 @@ func copyVP9TileWorkerState(dst *VP9Decoder, parent *VP9Decoder) {
 	dst.sfCacheNext = 0
 	dst.sfCache = [4]vp9ScaleFactorsEntry{}
 	dst.unsupportedReconstruct = parent.unsupportedReconstruct
-	dst.predictLumaOnly = parent.predictLumaOnly
-	dst.predictChromaOnly = parent.predictChromaOnly
-	dst.predictChromaPlane = parent.predictChromaPlane
+	dst.predictPlaneMode = parent.predictPlaneMode
 	dst.dq = parent.dq
 	dst.fc = parent.fc
 	dst.coefProbsPacked = parent.coefProbsPacked

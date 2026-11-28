@@ -199,6 +199,42 @@ var ErrVP9NotImplemented = vpxerrors.ErrVP9NotImplemented
 //
 //	ColdStart (zero frames decoded / Reset) --frame--> Active <--> FrameReady
 //	Any                                     --Close()-> Closed (terminal)
+type vp9PredictPlaneMode uint8
+
+const (
+	vp9PredictAllPlanes vp9PredictPlaneMode = iota
+	vp9PredictLumaOnly
+	vp9PredictChromaAll
+	vp9PredictChromaU
+	vp9PredictChromaV
+)
+
+func (m vp9PredictPlaneMode) allowsPlane(plane int) bool {
+	switch m {
+	case vp9PredictLumaOnly:
+		return plane == 0
+	case vp9PredictChromaAll:
+		return plane > 0
+	case vp9PredictChromaU:
+		return plane == 1
+	case vp9PredictChromaV:
+		return plane == 2
+	default:
+		return true
+	}
+}
+
+func vp9PredictPlaneModeForChroma(plane int) vp9PredictPlaneMode {
+	switch plane {
+	case 1:
+		return vp9PredictChromaU
+	case 2:
+		return vp9PredictChromaV
+	default:
+		return vp9PredictAllPlanes
+	}
+}
+
 type vp9DecoderState uint8
 
 const (
@@ -288,9 +324,7 @@ type VP9Decoder struct {
 	lifecycle              vp9DecoderState
 	lastHeaderValid        bool
 	unsupportedReconstruct bool
-	predictLumaOnly        bool
-	predictChromaOnly      bool
-	predictChromaPlane     int8
+	predictPlaneMode       vp9PredictPlaneMode
 	segIDPredictedScratch  uint8
 
 	lastHeader      vp9dec.UncompressedHeader

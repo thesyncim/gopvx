@@ -121,7 +121,7 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 	e.rc.seedFramesToKey(e.opts.MaxKeyframeInterval, isKey)
 	e.rc.prepareOnePassCBRCyclicGoldenFrame(isKey, intraOnly,
 		e.opts.AQMode, &e.cyclicAQ, e.opts.GFCBRBoostPct,
-		e.extRefresh.flagsPending)
+		e.extRefresh.flagsPending())
 	// libvpx vp9_rc_get_one_pass_vbr_params (vp9_ratectrl.c:2143) runs
 	// vp9_set_gf_update_one_pass_vbr for every frame (key or inter): when the
 	// golden countdown reaches zero it recomputes the GF interval / af_ratio /
@@ -825,7 +825,9 @@ func (e *VP9Encoder) finalizeVP9EncodeResult(dst []byte, img *image.YCbCr,
 		e.forceKeyFrame = false
 	}
 	e.vp9LatchDeadlineModePreviousFrame()
-	e.cyclicResizeFramePending = false
+	if e.cyclicResizeState == vp9CyclicResizeActiveForFrame {
+		e.cyclicResizeState = vp9CyclicResizeIdle
+	}
 	if e.vp9TPLEnabled() {
 		e.tpl.ShiftAndInvalidate()
 	}

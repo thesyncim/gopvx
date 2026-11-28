@@ -63,9 +63,17 @@ package codec
 // vp9_apply_encoding_flags → set_ext_overrides handoff lives in one
 // named place and the consumer (the per-frame RefreshFrameFlags
 // computation) reads it back the same way libvpx reads cpi->refresh_*_frame.
+type vp9ExtLatchState uint8
+
+const (
+	vp9ExtLatchIdle    vp9ExtLatchState = iota // no override pending or latched
+	vp9ExtLatchArmed                           // armed by vp9ApplyEncodingFlags; awaiting setExtOverrides
+	vp9ExtLatchLatched                         // latched by setExtOverrides for the active frame
+)
+
 type vp9ExtRefreshState struct {
-	// ext_refresh_frame_flags_pending (vp9_encoder.h:654)
-	flagsPending bool
+	// ext_refresh_frame_flags_pending / latched state machine
+	flagsState vp9ExtLatchState
 	// ext_refresh_last_frame (vp9_encoder.h:655)
 	last bool
 	// ext_refresh_golden_frame (vp9_encoder.h:656)
@@ -73,8 +81,8 @@ type vp9ExtRefreshState struct {
 	// ext_refresh_alt_ref_frame (vp9_encoder.h:657)
 	altRef bool
 
-	// ext_refresh_frame_context_pending (vp9_encoder.h:659)
-	contextPending bool
+	// ext_refresh_frame_context_pending / latched state machine
+	contextState vp9ExtLatchState
 	// ext_refresh_frame_context (vp9_encoder.h:660)
 	context bool
 
@@ -84,13 +92,14 @@ type vp9ExtRefreshState struct {
 	refreshGolden bool
 	// refresh_alt_ref_frame (vp9_encoder.h:652), latched by set_ext_overrides.
 	refreshAltRef bool
-	// refresh_*_frame latched valid (set_ext_overrides ran since last reset)
-	refreshLatched bool
 
 	// refresh_frame_context (cm->refresh_frame_context default 1), copied
-	// by set_ext_overrides only when contextPending is armed.
-	refreshFrameContext        bool
-	refreshFrameContextLatched bool
+	// by set_ext_overrides only when contextState is Armed.
+	refreshFrameContext bool
+}
+
+func (s *vp9ExtRefreshState) flagsPending() bool {
+	return s.flagsState != vp9ExtLatchIdle
 }
 
 // vp9ApplyEncodingFlags mirrors libvpx vp9/encoder/vp9_encoder.c:6812-6843
@@ -148,7 +157,7 @@ func (e *VP9Encoder) vp9ApplyEncodingFlags(flags EncodeFlags) {
 		e.extRefresh.last = upd&vp9LastBit != 0
 		e.extRefresh.golden = upd&vp9GoldBit != 0
 		e.extRefresh.altRef = upd&vp9AltBit != 0
-		e.extRefresh.flagsPending = true
+		e.extRefresh.flagsState = vp9ExtLatchArmed
 	}
 	// vp9_encoder.c:6840-6842: VP8_EFLAG_NO_UPD_ENTROPY arms
 	// vp9_update_entropy(cpi, 0) i.e. cm->refresh_frame_context = 0
@@ -156,7 +165,7 @@ func (e *VP9Encoder) vp9ApplyEncodingFlags(flags EncodeFlags) {
 	if flags&EncodeNoUpdateEntropy != 0 {
 		// vp9_encoder.c:2997-3001 vp9_update_entropy.
 		e.extRefresh.context = false
-		e.extRefresh.contextPending = true
+		e.extRefresh.contextState = vp9ExtLatchArmed
 	}
 }
 
@@ -184,16 +193,15 @@ func (e *VP9Encoder) setExtOverrides() {
 	if e == nil {
 		return
 	}
-	if e.extRefresh.contextPending {
+	if e.extRefresh.contextState == vp9ExtLatchArmed {
 		e.extRefresh.refreshFrameContext = e.extRefresh.context
-		e.extRefresh.refreshFrameContextLatched = true
-		e.extRefresh.contextPending = false
+		e.extRefresh.contextState = vp9ExtLatchLatched
 	}
-	if e.extRefresh.flagsPending {
+	if e.extRefresh.flagsState != vp9ExtLatchIdle {
 		e.extRefresh.refreshLast = e.extRefresh.last
 		e.extRefresh.refreshGolden = e.extRefresh.golden
 		e.extRefresh.refreshAltRef = e.extRefresh.altRef
-		e.extRefresh.refreshLatched = true
+		e.extRefresh.flagsState = vp9ExtLatchLatched
 	}
 }
 
@@ -211,9 +219,10 @@ func (e *VP9Encoder) vp9CommitExtOverridesAfterEncode() {
 	if e == nil {
 		return
 	}
-	e.extRefresh.flagsPending = false
-	e.extRefresh.refreshLatched = false
-	e.extRefresh.refreshFrameContextLatched = false
+	e.extRefresh.flagsState = vp9ExtLatchIdle
+	if e.extRefresh.contextState == vp9ExtLatchLatched {
+		e.extRefresh.contextState = vp9ExtLatchIdle
+	}
 }
 
 // vp9ExtOverrideRefreshMask returns the RefreshFrameFlags bitmask
@@ -228,7 +237,7 @@ func (e *VP9Encoder) vp9CommitExtOverridesAfterEncode() {
 // encoder body initialises refresh_*_frame from those internal sources
 // BEFORE set_ext_overrides copies the user override on top.
 func (e *VP9Encoder) vp9ExtOverrideRefreshMask() (uint8, bool) {
-	if e == nil || !e.extRefresh.refreshLatched {
+	if e == nil || e.extRefresh.flagsState != vp9ExtLatchLatched {
 		return 0, false
 	}
 	var mask uint8

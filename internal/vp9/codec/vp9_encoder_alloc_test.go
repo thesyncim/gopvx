@@ -314,7 +314,7 @@ func TestVP9EncoderDenoiserInterSteadyStateAlloc(t *testing.T) {
 		e.refFrames[0].store(keyRef.img)
 		copyVP9LookaheadImage(&e.denoiser.runningAvg[vp9DenoiserAvgLast],
 			&keyAvg, width, height)
-		e.denoiser.reset = false
+		e.denoiser.phase = vp9DenoiserRunning
 		n, err = e.EncodeInto(interSrc, dst)
 	})
 	if err != nil {

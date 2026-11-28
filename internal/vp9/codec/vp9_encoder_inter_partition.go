@@ -803,7 +803,7 @@ func (e *VP9Encoder) vp9EnsureSBPartitionChosen(miRows, miCols, miRow, miCol int
 		CopyPartitionFlag:      e.sf.CopyPartitionFlag != 0 && !e.svc.UseSvc,
 		FramesSinceKey:         int(e.rc.framesSinceKey),
 		MaxCopiedFrame:         e.maxCopiedFrame,
-		ResizePending:          e.cyclicResizeFramePending,
+		ResizePending:          e.cyclicResizeState == vp9CyclicResizeActiveForFrame,
 		PrevPartition:          e.varPartPrevPartition,
 		PrevPartitionMiStride:  e.varPartPrevPartitionMiStride,
 		PrevPartitionValid:     e.varPartPrevPartitionValid,

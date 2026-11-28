@@ -834,7 +834,7 @@ func (e *VP8Encoder) encodeInterFrameAttempt(dst []byte, source vp8enc.SourceIma
 	cyclicRefreshMapLive := false
 	if cyclicRefreshEnabled && !roiSegmentation.Enabled {
 		e.updateInterFrameCyclicRefreshAttemptMapForRecode(cyclicRefresh, rows, cols, e.interFrameModes[:required])
-		cyclicRefreshMapLive = cyclicRefresh != nil && cyclicRefresh.mapLive
+		cyclicRefreshMapLive = cyclicRefresh.isMapLive()
 	}
 	if vp8PhaseStatsEnabled {
 		phase = e.phaseStart()
