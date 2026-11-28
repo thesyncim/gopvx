@@ -46,6 +46,7 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 	if len(dst) < vp9MinEncodeIntoBuffer {
 		return VP9EncodeResult{}, ErrBufferTooSmall
 	}
+	img = e.normalizeVP9SourceImage(img)
 	denoiserInput := img
 	img = e.prepareVP9DenoiserSource(img)
 
@@ -637,7 +638,8 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 	tileCols := 1 << uint(header.Tile.Log2TileCols)
 	tilePhase := e.vp9PhaseStart()
 	replayTokens := false
-	if header.RefreshFrameContext {
+	if header.RefreshFrameContext &&
+		!(tileKind == vp9ModeTreeInterSource && e.vp9ActiveSegmentMapCodingChooser()) {
 		replayTokens = e.beginVP9TokenReplay(miRows, miCols, tileRows, tileCols, tileKind)
 	} else {
 		e.vp9TokenReplay = vp9TokenReplayState{}
@@ -648,6 +650,8 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 		if !e.vp9DenoiserCountStateReady {
 			e.restoreVP9DenoiserAfterCounts(true, denoiserInput)
 			denoiserCountStatePending = false
+			replayTokens = false
+			e.vp9TokenReplay = vp9TokenReplayState{}
 		}
 	}
 	tileSize, err := e.writeVP9FrameTiles(dst[tileStart:], miRows, miCols,

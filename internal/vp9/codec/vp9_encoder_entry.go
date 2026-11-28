@@ -30,6 +30,30 @@ func (e *VP9Encoder) validateVP9EncoderSource(img *image.YCbCr) error {
 	return nil
 }
 
+// normalizeVP9SourceImage copies caller planes whose backing slice ends at the
+// visible width of the final row rather than a full height*stride span into a
+// reusable contiguous scratch buffer. Internal VP9 prediction helpers derive
+// plane row counts via len(plane)/stride, which would otherwise undercount the
+// final row by one when stride > width.
+func (e *VP9Encoder) normalizeVP9SourceImage(img *image.YCbCr) *image.YCbCr {
+	w, h := e.opts.Width, e.opts.Height
+	uvW, uvH := e.opts.Subsampling.ChromaDimensions(w, h)
+	if len(img.Y) >= h*img.YStride &&
+		len(img.Cb) >= uvH*img.CStride &&
+		len(img.Cr) >= uvH*img.CStride {
+		return img
+	}
+	rect := image.Rect(0, 0, w, h)
+	ratio := e.opts.vp9YCbCrSubsampleRatio()
+	if e.sourceScratch.Rect != rect || e.sourceScratch.SubsampleRatio != ratio || len(e.sourceScratch.Y) == 0 {
+		e.sourceScratch = *image.NewYCbCr(rect, ratio)
+	}
+	copyVP9VisiblePlane(e.sourceScratch.Y, e.sourceScratch.YStride, img.Y, img.YStride, w, h)
+	copyVP9VisiblePlane(e.sourceScratch.Cb, e.sourceScratch.CStride, img.Cb, img.CStride, uvW, uvH)
+	copyVP9VisiblePlane(e.sourceScratch.Cr, e.sourceScratch.CStride, img.Cr, img.CStride, uvW, uvH)
+	return &e.sourceScratch
+}
+
 // LastQuantizer mirrors libvpx's VP9E_GET_LAST_QUANTIZER /
 // VP9E_GET_LAST_QUANTIZER_64 controls. It returns the public 0..63
 // quantizer and the internal VP9 qindex of the most recently committed
