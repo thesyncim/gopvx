@@ -46,6 +46,7 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 	if len(dst) < vp9MinEncodeIntoBuffer {
 		return VP9EncodeResult{}, ErrBufferTooSmall
 	}
+	img = e.normalizeVP9SourceImage(img)
 	denoiserInput := img
 	img = e.prepareVP9DenoiserSource(img)
 
@@ -512,7 +513,11 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 			header.IntraOnly, keyState, interState, header.RefreshFrameContext)
 		e.vp9PhaseEnd(vp9EncoderPhaseCount, countPhase)
 	}
-	if !e.vp9CountCodingPreserved && e.vp9CountLeafStoreOmitted {
+	needLeafCacheFallback := !e.vp9CountCodingPreserved
+	if !needLeafCacheFallback && denoiserCountStatePending && !isKey && !header.IntraOnly {
+		needLeafCacheFallback = !e.canCommitVP9DenoiserCountState(true, vp9ModeTreeInterSource, &seg)
+	}
+	if needLeafCacheFallback && e.vp9CountLeafStoreOmitted {
 		// The count walk skipped finalized leaf-cache stores because it
 		// predicted a packed write, but a mid-walk token-collection failure
 		// demoted the frame to the fallback write path. Re-run the count walk
@@ -637,7 +642,8 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 	tileCols := 1 << uint(header.Tile.Log2TileCols)
 	tilePhase := e.vp9PhaseStart()
 	replayTokens := false
-	if header.RefreshFrameContext {
+	if header.RefreshFrameContext &&
+		!(tileKind == vp9ModeTreeInterSource && e.vp9ActiveSegmentMapCodingChooser()) {
 		replayTokens = e.beginVP9TokenReplay(miRows, miCols, tileRows, tileCols, tileKind)
 	} else {
 		e.vp9TokenReplay = vp9TokenReplayState{}
@@ -648,6 +654,11 @@ func (e *VP9Encoder) encodeVP9FrameIntoWithFlagsResultInternal(img *image.YCbCr,
 		if !e.vp9DenoiserCountStateReady {
 			e.restoreVP9DenoiserAfterCounts(true, denoiserInput)
 			denoiserCountStatePending = false
+			replayTokens = false
+			e.vp9TokenReplay = vp9TokenReplayState{}
+			if e.vp9CountCodingPreserved {
+				e.resetVP9EncoderCodingState(int(width), int(height))
+			}
 		}
 	}
 	tileSize, err := e.writeVP9FrameTiles(dst[tileStart:], miRows, miCols,

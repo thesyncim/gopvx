@@ -154,6 +154,8 @@ type FrameCounts struct {
 
 	// YMode is the per-size-group histogram over 10 intra modes.
 	YMode [vp9dec.BlockSizeGroups][common.IntraModes]uint32
+	// UvMode is the per-Y-mode histogram over 10 UV intra modes on inter frames.
+	UvMode [common.IntraModes][common.IntraModes]uint32
 
 	// Partition is the per-partition-context histogram over 4 partition
 	// types.

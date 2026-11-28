@@ -232,10 +232,13 @@ func (e *VP9Encoder) countVP9InterSub8NewMvs(counts *encoder.FrameCounts,
 }
 
 func countVP9InterIntraMode(counts *encoder.FrameCounts, bsize common.BlockSize,
-	mode common.PredictionMode, bmi *[4]vp9dec.Bmi,
+	mode common.PredictionMode, uvMode common.PredictionMode, bmi *[4]vp9dec.Bmi,
 ) {
 	if counts == nil || mode < common.DcPred || int(mode) >= common.IntraModes {
 		return
+	}
+	if uvMode >= common.DcPred && int(uvMode) < common.IntraModes {
+		counts.UvMode[mode][uvMode]++
 	}
 	// libvpx sum_intra_stats (vp9_encodeframe.c:5980-5997): sub-8x8 intra
 	// leaves count every visited per-4x4 bmi mode against y_mode[0]; the

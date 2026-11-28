@@ -433,6 +433,7 @@ type VP9Encoder struct {
 	// source-SAD gates.
 	lastSource      image.YCbCr
 	lastSourceValid bool
+	sourceScratch   image.YCbCr
 
 	// countArfFrameUsage / countLastgoldenFrameUsage mirror libvpx's
 	// cpi->count_arf_frame_usage / cpi->count_lastgolden_frame_usage.
