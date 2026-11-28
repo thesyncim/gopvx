@@ -48,7 +48,7 @@ func (e *VP8Encoder) EncodeInto(dst []byte, src Image, pts uint64, duration uint
 		}
 		return result, err
 	}
-	return e.encodeSourceInto(dst, sourceImageFromImage(src), pts, duration, flags, encodeSourceMetadata{
+	return e.encodeSourceInto(dst, e.padSourceIfNeeded(sourceImageFromImage(src)), pts, duration, flags, encodeSourceMetadata{
 		forceLFDeltaUpdate: e.consumePendingLFDeltaUpdate(),
 	})
 }
