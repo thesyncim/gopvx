@@ -14,8 +14,7 @@ type vp9LookaheadEntry struct {
 }
 
 func (e *VP9Encoder) initVP9Lookahead(width int, height int, depth int) {
-	e.autoAltRefPendingSet = false
-	e.autoAltRefEmitted = false
+	e.autoAltRefState = vp9AutoAltRefIdle
 	if depth <= 0 {
 		e.lookahead = nil
 		e.lookaheadRead = 0
@@ -83,7 +82,7 @@ func (e *VP9Encoder) encodeVP9LookaheadIntoWithFlagsResult(img *image.YCbCr, dst
 	if len(dst) < vp9MinEncodeIntoBuffer {
 		return VP9EncodeResult{}, ErrBufferTooSmall
 	}
-	if e.autoAltRefPendingSet {
+	if e.autoAltRefState == vp9AutoAltRefEmittedWithPending {
 		return e.encodeVP9AutoAltRefPendingAndQueueInto(img, dst, flags)
 	}
 	if err := e.pushVP9Lookahead(img, flags); err != nil {
@@ -156,7 +155,7 @@ func (e *VP9Encoder) FlushIntoWithResult(dst []byte) (VP9EncodeResult, error) {
 			return out, err
 		}
 	}
-	if e.autoAltRefPendingSet {
+	if e.autoAltRefState == vp9AutoAltRefEmittedWithPending {
 		return e.encodeVP9AutoAltRefPendingInto(dst)
 	}
 	if !e.vp9LookaheadEnabled() || e.vp9LookaheadSize() == 0 {
@@ -197,7 +196,7 @@ func (e *VP9Encoder) encodeVP9AutoAltRefPendingAndQueueInto(img *image.YCbCr, ds
 		copyVP9LookaheadImage(&e.autoAltRefPending.img, &entry.img, e.opts.Width, e.opts.Height)
 		e.autoAltRefPending.flags = entry.flags
 		e.autoAltRefPending.isAltRefSource = entry.isAltRefSource
-		e.autoAltRefPendingSet = true
+		e.autoAltRefState = vp9AutoAltRefEmittedWithPending
 		entry.flags = 0
 		entry.isAltRefSource = false
 	}
@@ -213,13 +212,13 @@ func (e *VP9Encoder) encodeVP9AutoAltRefPendingInto(dst []byte) (VP9EncodeResult
 	}
 	e.autoAltRefPending.flags = 0
 	e.autoAltRefPending.isAltRefSource = false
-	e.autoAltRefPendingSet = false
+	e.autoAltRefState = vp9AutoAltRefEmittedDrained
 	return result, nil
 }
 
 func (e *VP9Encoder) maybeEncodeVP9AutoAltRefInto(dst []byte) (VP9EncodeResult, bool, error) {
 	if !e.vp9AutoAltRefOnePassEnabled() ||
-		e.autoAltRefEmitted || e.autoAltRefPendingSet ||
+		e.autoAltRefState != vp9AutoAltRefIdle ||
 		e.frameIndex == 0 || e.vp9LookaheadSize() < e.opts.LookaheadFrames {
 		return VP9EncodeResult{}, false, nil
 	}
@@ -227,6 +226,7 @@ func (e *VP9Encoder) maybeEncodeVP9AutoAltRefInto(dst []byte) (VP9EncodeResult, 
 	if !ok {
 		return VP9EncodeResult{}, false, nil
 	}
+	prevAltRefGFGroup := e.rc.altRefGFGroup
 	future.isAltRefSource = true
 	e.rc.altRefGFGroup = true
 	hiddenSrc := e.vp9AutoAltRefSourceImage(future)
@@ -235,17 +235,19 @@ func (e *VP9Encoder) maybeEncodeVP9AutoAltRefInto(dst []byte) (VP9EncodeResult, 
 			EncodeNoUpdateGolden,
 		false, temporalFrame{LayerCount: 1}, false)
 	if err != nil {
+		future.isAltRefSource = false
+		e.rc.altRefGFGroup = prevAltRefGFGroup
 		return result, true, err
 	}
 	visible, ok := e.popVP9Lookahead(false)
 	if !ok {
+		e.autoAltRefState = vp9AutoAltRefEmittedDrained
 		return result, true, nil
 	}
 	copyVP9LookaheadImage(&e.autoAltRefPending.img, &visible.img, e.opts.Width, e.opts.Height)
 	e.autoAltRefPending.flags = visible.flags
 	e.autoAltRefPending.isAltRefSource = visible.isAltRefSource
-	e.autoAltRefPendingSet = true
-	e.autoAltRefEmitted = true
+	e.autoAltRefState = vp9AutoAltRefEmittedWithPending
 	visible.flags = 0
 	visible.isAltRefSource = false
 	return result, true, nil

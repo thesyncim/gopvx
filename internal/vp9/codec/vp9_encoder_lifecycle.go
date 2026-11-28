@@ -375,9 +375,8 @@ type VP9Encoder struct {
 	lookaheadWrite uint8
 	lookaheadCount uint8
 
-	autoAltRefPending    vp9LookaheadEntry
-	autoAltRefPendingSet bool
-	autoAltRefEmitted    bool
+	autoAltRefPending vp9LookaheadEntry
+	autoAltRefState   vp9AutoAltRefState
 	vp9ARNRScratch       image.YCbCr
 	vp9ARNRRefs          [maxARNRFrames]encoder.TemporalFilterFrame
 
@@ -583,12 +582,27 @@ type vp9EncoderBlockCoeffScratch struct {
 	blockYrd [16384]int16
 }
 
+type vp9AutoAltRefState uint8
+
+const (
+	vp9AutoAltRefIdle               vp9AutoAltRefState = iota // no alt-ref emitted yet
+	vp9AutoAltRefEmittedWithPending                           // alt-ref emitted; buffered visible frame pending
+	vp9AutoAltRefEmittedDrained                               // alt-ref emitted; pending frame drained
+)
+
+type vp9ProducerTokenPhase uint8
+
+const (
+	vp9ProducerTokenIdle vp9ProducerTokenPhase = iota
+	vp9ProducerTokenBufferingEOB
+	vp9ProducerTokenStreaming
+	vp9ProducerTokenReady
+)
+
 type vp9ProducerTokenState struct {
 	pending [vp9EncoderPendingEOBSlots]encoder.TokenExtra
 	used    int
-	active  bool
-	ready   bool
-	started bool
+	phase   vp9ProducerTokenPhase
 
 	miRow  int
 	miCol  int

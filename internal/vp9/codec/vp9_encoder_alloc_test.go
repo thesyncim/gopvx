@@ -364,9 +364,9 @@ func TestVP9EncoderAutoAltRefLookaheadSteadyStateAlloc(t *testing.T) {
 			t.Fatalf("warm EncodeIntoWithResult frame %d: %v", i, err)
 		}
 	}
-	if !e.autoAltRefPendingSet || !e.autoAltRefEmitted {
-		t.Fatalf("auto-alt-ref warm state = pending:%t emitted:%t, want true/true",
-			e.autoAltRefPendingSet, e.autoAltRefEmitted)
+	if e.autoAltRefState != vp9AutoAltRefEmittedWithPending {
+		t.Fatalf("auto-alt-ref warm state = %v, want vp9AutoAltRefEmittedWithPending",
+			e.autoAltRefState)
 	}
 
 	idx := 5
