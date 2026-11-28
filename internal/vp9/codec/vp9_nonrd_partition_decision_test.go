@@ -164,9 +164,8 @@ func TestVP9MLPickPartitionEntryUsesLastBufferWhenLastRefMasked(t *testing.T) {
 	if ctx == nil {
 		t.Fatal("ML partition entry returned nil when LAST buffer exists but LAST coding ref is masked")
 	}
-	if !ctx.ready || !ctx.frameValid {
-		t.Fatalf("ML partition ctx ready/frameValid = %v/%v, want true/true",
-			ctx.ready, ctx.frameValid)
+	if !ctx.isReady() {
+		t.Fatalf("ML partition ctx phase = %v, want ready", ctx.phase)
 	}
 	if ctx.sbMiRow != 0 || ctx.sbMiCol != 0 {
 		t.Fatalf("ML partition ctx SB = (%d,%d), want (0,0)", ctx.sbMiRow, ctx.sbMiCol)

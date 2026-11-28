@@ -60,7 +60,7 @@ func (p *vp9DecoderLoopFilterPool) workerLoop(worker int) {
 }
 
 func (p *vp9DecoderLoopFilterPool) shutdown() {
-	if p == nil {
+	if p == nil || p.helperCount <= 0 {
 		return
 	}
 	for i := 0; i < int(p.helperCount); i++ {

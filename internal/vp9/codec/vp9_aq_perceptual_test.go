@@ -15,8 +15,8 @@ func TestVP9EncoderPerceptualAQEnablesState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewVP9Encoder: %v", err)
 	}
-	if !e.perceptualAQ.Enabled {
-		t.Fatal("perceptualAQ.Enabled = false, want true")
+	if !e.perceptualAQ.IsEnabled() {
+		t.Fatal("perceptualAQ.IsEnabled() = false, want true")
 	}
 }
 
@@ -40,8 +40,8 @@ func TestVP9EncoderPerceptualAQSetsReadyAfterEncode(t *testing.T) {
 	if n <= 0 {
 		t.Fatalf("EncodeInto returned %d bytes", n)
 	}
-	if !e.perceptualAQ.Ready {
-		t.Fatal("perceptualAQ.Ready = false after encode")
+	if !e.perceptualAQ.IsReady() {
+		t.Fatal("perceptualAQ.IsReady() = false after encode")
 	}
 }
 
@@ -64,7 +64,7 @@ func TestVP9EncoderPerceptualAQTinyFrameLeavesStateNotReady(t *testing.T) {
 	if n <= 0 {
 		t.Fatalf("EncodeInto returned %d bytes", n)
 	}
-	if e.perceptualAQ.Ready {
-		t.Fatal("perceptualAQ.Ready = true for a frame too small to cluster")
+	if e.perceptualAQ.IsReady() {
+		t.Fatal("perceptualAQ.IsReady() = true for a frame too small to cluster")
 	}
 }

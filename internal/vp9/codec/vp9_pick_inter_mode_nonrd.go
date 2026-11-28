@@ -708,7 +708,7 @@ func (e *VP9Encoder) pickVP9InterReferenceModeNonRD(inter *vp9InterEncodeState,
 	var livePred []byte
 	livePredStride, livePredX, livePredY := 0, 0, 0
 	if reuseInterPred && e.sf.PartitionSearchType == MlBasedPartition {
-		if reuseMLCtx == nil || !reuseMLCtx.pickPredReady {
+		if !reuseMLCtx.hasPickPred() {
 			reuseInterPred = false
 		} else {
 			livePred = reuseMLCtx.pickPred[:]
@@ -2151,7 +2151,7 @@ func (e *VP9Encoder) pickVP9InterReferenceModeNonRD(inter *vp9InterEncodeState,
 	}
 	var pickPred []byte
 	pickPredStride, pickPredOriginMiRow, pickPredOriginMiCol := 0, 0, 0
-	if reuseMLCtx != nil && reuseMLCtx.pickPredReady {
+	if reuseMLCtx.hasPickPred() {
 		pickPred = reuseMLCtx.pickPred[:]
 		pickPredStride = 64
 		pickPredOriginMiRow = reuseMLCtx.sbMiRow
