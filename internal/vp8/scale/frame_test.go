@@ -101,3 +101,73 @@ func ramp(n int) []byte {
 	}
 	return out
 }
+
+func TestScaleFrame_NonBandAlignedTightBuffersAndUVBorderReplication(t *testing.T) {
+	// 16x16 at 4:5 yields dw=13, dh=13 (not a multiple of 5 or 4); dst is
+	// oversized (16x16) so both Y and UV right/bottom border replication must run.
+	const srcYW, srcYH = 16, 16
+	const dstYW, dstYH = 16, 16
+
+	yPlane := make([]byte, srcYW*srcYH)
+	uPlane := make([]byte, (srcYW/2)*(srcYH/2))
+	vPlane := make([]byte, (srcYW/2)*(srcYH/2))
+	for i := range yPlane {
+		yPlane[i] = 100
+	}
+	for i := range uPlane {
+		uPlane[i] = 150
+		vPlane[i] = 200
+	}
+	src := &Frame{
+		Y: yPlane, U: uPlane, V: vPlane,
+		YStride: srcYW, UVStride: srcYW / 2,
+		YWidth: srcYW, YHeight: srcYH,
+	}
+	dst := &Frame{
+		Y:        make([]byte, dstYW*dstYH),
+		U:        make([]byte, (dstYW/2)*(dstYH/2)),
+		V:        make([]byte, (dstYW/2)*(dstYH/2)),
+		YStride:  dstYW,
+		UVStride: dstYW / 2,
+		YWidth:   dstYW,
+		YHeight:  dstYH,
+	}
+	temp := make([]byte, 6*dstYW)
+	hr, hs := Scale2Ratio(ModeFourFive)
+	ScaleFrame(src, dst, temp, 6, hs, hr, hs, hr, false)
+
+	// Verify UV right and bottom borders were replicated instead of left zero.
+	uvW, uvH := dstYW/2, dstYH/2
+	if got := dst.U[(uvH-1)*uvW+(uvW-1)]; got == 0 {
+		t.Fatalf("dst.U bottom-right corner = 0, want non-zero replicated border")
+	}
+	if got := dst.V[(uvH-1)*uvW+(uvW-1)]; got == 0 {
+		t.Fatalf("dst.V bottom-right corner = 0, want non-zero replicated border")
+	}
+
+	// Tight dst sized exactly to dw x dh (13x13) must also not panic on partial last band.
+	dw := ScaledDimension(srcYW, ModeFourFive)
+	dh := ScaledDimension(srcYH, ModeFourFive)
+	tightDst := &Frame{
+		Y:        make([]byte, dw*dh),
+		U:        make([]byte, (dw/2)*(dh/2)),
+		V:        make([]byte, (dw/2)*(dh/2)),
+		YStride:  dw,
+		UVStride: dw / 2,
+		YWidth:   dw,
+		YHeight:  dh,
+	}
+	ScaleFrame(src, tightDst, temp, 6, hs, hr, hs, hr, false)
+
+	// Tiny 2x2 source at 1:2 yields dw=1, dh=1 -> must not panic with negative dw-2/dh-2.
+	tinySrc := &Frame{
+		Y: []byte{10, 20, 30, 40}, U: []byte{50}, V: []byte{60},
+		YStride: 2, UVStride: 1, YWidth: 2, YHeight: 2,
+	}
+	tinyDst := &Frame{
+		Y: make([]byte, 4*4), U: make([]byte, 2*2), V: make([]byte, 2*2),
+		YStride: 4, UVStride: 2, YWidth: 4, YHeight: 4,
+	}
+	hr2, hs2 := Scale2Ratio(ModeOneTwo)
+	ScaleFrame(tinySrc, tinyDst, make([]byte, 6*4), 6, hs2, hr2, hs2, hr2, false)
+}

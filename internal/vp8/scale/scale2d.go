@@ -84,6 +84,9 @@ func Scale2D(
 	}
 
 	if ratioScalable {
+		if srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0 {
+			return
+		}
 		if srcHeight == dstHeight {
 			srcOff := 0
 			dstOff := 0
@@ -97,14 +100,9 @@ func Scale2D(
 
 		srcOff := 0
 		dstOff := 0
+		maxSrcOff := (srcHeight - 1) * srcPitch
 
 		if interpolation {
-			// libvpx: if (source < source_base) source = source_base. The
-			// only writer of source before the loop is the implicit
-			// pre-first-band setup, which is a no-op since k=0 on entry,
-			// so the clamp is significant when the negative-pitch branch
-			// drove source below source_base. With non-negative pitch the
-			// clamp is a no-op too.
 			if srcOff < 0 {
 				srcOff = sourceBaseOff
 			}
@@ -112,25 +110,28 @@ func Scale2D(
 		}
 
 		bands := (dstHeight + destBandHeight - 1) / destBandHeight
-		for range bands {
+		for band := range bands {
 			for i := 0; i < sourceBandHeight; i++ {
 				lineSrcOff := srcOff + i*srcPitch
-				if lineSrcOff < 0 {
+				if srcPitch >= 0 {
+					if lineSrcOff > maxSrcOff {
+						lineSrcOff = maxSrcOff
+					}
+					if lineSrcOff < 0 {
+						lineSrcOff = 0
+					}
+				} else if lineSrcOff < 0 {
 					lineSrcOff = sourceBaseOff
 				}
 				scaleHorizontalLine(horizMode, src[lineSrcOff:], srcWidth, tempArea[(i+1)*dstPitch:])
 			}
 
+			outRows := min(destBandHeight, dstHeight-band*destBandHeight)
 			if interpolation {
-				// Interpolated 2:1 vertical band reads three contiguous
-				// rows from tempArea (above=row 0, current=row 1,
-				// below=row 2). The Go kernel needs the full buffer
-				// plus an explicit pivot offset; libvpx hides this
-				// behind a single source pointer.
 				verticalBand21Interpolated(tempArea, dstPitch, dstPitch, dst[dstOff:], dstWidth)
 				copy(tempArea[:dstWidth], tempArea[sourceBandHeight*dstPitch:sourceBandHeight*dstPitch+dstWidth])
 			} else {
-				scaleVerticalBand(vertMode, tempArea[dstPitch:], dstPitch, dst[dstOff:], dstPitch, dstWidth)
+				scaleVerticalBand(vertMode, tempArea[dstPitch:], dstPitch, dst[dstOff:], dstPitch, dstWidth, outRows)
 			}
 
 			srcOff += sourceBandHeight * srcPitch
@@ -161,12 +162,12 @@ func scaleHorizontalLine(mode scaleHorizontalMode, srcLine []byte, srcWidth int,
 	}
 }
 
-func scaleVerticalBand(mode scaleVerticalMode, srcLine []byte, srcPitch int, dstLine []byte, dstPitch int, destWidth int) {
+func scaleVerticalBand(mode scaleVerticalMode, srcLine []byte, srcPitch int, dstLine []byte, dstPitch int, destWidth, outRows int) {
 	switch mode {
 	case scaleVertical54:
-		verticalBand54(srcLine, srcPitch, dstLine, dstPitch, destWidth)
+		verticalBand54Rows(srcLine, srcPitch, dstLine, dstPitch, destWidth, outRows)
 	case scaleVertical53:
-		verticalBand53(srcLine, srcPitch, dstLine, dstPitch, destWidth)
+		verticalBand53Rows(srcLine, srcPitch, dstLine, dstPitch, destWidth, outRows)
 	case scaleVertical21:
 		verticalBand21(srcLine, dstLine, destWidth)
 	default:

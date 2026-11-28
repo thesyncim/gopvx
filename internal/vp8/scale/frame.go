@@ -51,69 +51,73 @@ func ScaleFrame(src, dst *Frame, tempArea []byte, tempHeight int,
 
 	// Right border replication for Y. libvpx fills (dst.YWidth - dw + 1)
 	// bytes starting one byte before the last written column with the
-	// pixel two columns before it. The "+1" overlaps the last column
-	// with the previously-written value; mirror verbatim.
-	if dw < dst.YWidth {
+	// pixel two columns before it. Guard dw < 2 to avoid negative indexing.
+	if dw > 0 && dh > 0 && dw < dst.YWidth {
+		fillCol := max(dw-2, 0)
+		startCol := max(dw-1, 0)
 		for i := range dh {
 			row := dst.Y[i*dst.YStride:]
-			fill := row[dw-2]
-			for k := dw - 1; k < dst.YWidth; k++ {
+			fill := row[fillCol]
+			for k := startCol; k < dst.YWidth; k++ {
 				row[k] = fill
 			}
 		}
 	}
 
 	// Bottom border replication for Y. libvpx copies row (dh-2) into
-	// every row from (dh-1) to dst.YHeight-1, copying dst.YWidth + 1
-	// bytes per row. We replicate the +1 by copying dst.YWidth bytes
-	// (the +1 overlaps a stride byte that is already replicated in
-	// libvpx's allocation; harmless if dst is stride-aligned).
-	if dh < dst.YHeight {
-		srcRow := dst.Y[(dh-2)*dst.YStride : (dh-2)*dst.YStride+dst.YWidth]
-		for i := dh - 1; i < dst.YHeight; i++ {
+	// every row from (dh-1) to dst.YHeight-1. Guard dh < 2 to avoid
+	// negative indexing.
+	if dw > 0 && dh > 0 && dh < dst.YHeight {
+		srcRowIdx := max(dh-2, 0)
+		startRow := max(dh-1, 0)
+		srcRow := dst.Y[srcRowIdx*dst.YStride : srcRowIdx*dst.YStride+dst.YWidth]
+		for i := startRow; i < dst.YHeight; i++ {
 			copy(dst.Y[i*dst.YStride:i*dst.YStride+dst.YWidth], srcRow)
 		}
 	}
 
-	scaleAndExtendUV(src.U, dst.U, src.YWidth, src.YHeight, dst.YHeight, src.UVStride, dst.UVStride, dw, dh, tempArea, tempHeight, hscale, hratio, vscale, vratio, interlaced)
-	scaleAndExtendUV(src.V, dst.V, src.YWidth, src.YHeight, dst.YHeight, src.UVStride, dst.UVStride, dw, dh, tempArea, tempHeight, hscale, hratio, vscale, vratio, interlaced)
+	scaleAndExtendUV(src.U, dst.U, src.YWidth, src.YHeight, dst.YWidth, dst.YHeight, src.UVStride, dst.UVStride, dw, dh, tempArea, tempHeight, hscale, hratio, vscale, vratio, interlaced)
+	scaleAndExtendUV(src.V, dst.V, src.YWidth, src.YHeight, dst.YWidth, dst.YHeight, src.UVStride, dst.UVStride, dw, dh, tempArea, tempHeight, hscale, hratio, vscale, vratio, interlaced)
 }
 
 // scaleAndExtendUV mirrors libvpx's per-UV-plane Scale2D + right/bottom
 // border replication (vpx_scale/generic/vpx_scale.c:501-531). U and V
 // share the same routine; called twice from ScaleFrame.
 func scaleAndExtendUV(srcPlane, dstPlane []byte,
-	srcYWidth, srcYHeight, dstYHeight int,
+	srcYWidth, srcYHeight, dstYWidth, dstYHeight int,
 	srcUVStride, dstUVStride int,
 	dw, dh int, tempArea []byte, tempHeight int,
 	hscale, hratio, vscale, vratio int, interlaced bool,
 ) {
 	uvSrcW := uvDim(srcYWidth)
 	uvSrcH := uvDim(srcYHeight)
-	uvDstW := uvDim(dstYHeight) // placeholder; replaced below with derived dim
-	_ = uvDstW
-
-	uvDstWidth := uvDim(2 * (dw / 2)) // libvpx passes dw/2 as dst width
-	uvDstHeight := uvDim(2 * (dh / 2))
+	uvDstWidth := uvDim(dstYWidth)
+	uvDstHeight := uvDim(dstYHeight)
+	uvDW := dw / 2
+	uvDH := dh / 2
 
 	Scale2D(srcPlane, srcUVStride, uvSrcW, uvSrcH,
-		dstPlane, dstUVStride, dw/2, dh/2,
+		dstPlane, dstUVStride, uvDW, uvDH,
 		tempArea, tempHeight,
 		hscale, hratio, vscale, vratio, interlaced)
 
-	if dw/2 < uvDstWidth {
-		for i := 0; i < uvDim(dstYHeight); i++ {
+	if uvDW > 0 && uvDH > 0 && uvDW < uvDstWidth {
+		fillCol := max(uvDW-2, 0)
+		startCol := max(uvDW-1, 0)
+		for i := 0; i < uvDH; i++ {
 			row := dstPlane[i*dstUVStride:]
-			fill := row[dw/2-2]
-			for k := dw/2 - 1; k < uvDstWidth; k++ {
+			fill := row[fillCol]
+			for k := startCol; k < uvDstWidth; k++ {
 				row[k] = fill
 			}
 		}
 	}
 
-	if dh/2 < uvDstHeight {
-		srcRow := dstPlane[(dh/2-2)*dstUVStride : (dh/2-2)*dstUVStride+uvDstWidth]
-		for i := dh/2 - 1; i < uvDim(dstYHeight); i++ {
+	if uvDW > 0 && uvDH > 0 && uvDH < uvDstHeight {
+		srcRowIdx := max(uvDH-2, 0)
+		startRow := max(uvDH-1, 0)
+		srcRow := dstPlane[srcRowIdx*dstUVStride : srcRowIdx*dstUVStride+uvDstWidth]
+		for i := startRow; i < uvDstHeight; i++ {
 			copy(dstPlane[i*dstUVStride:i*dstUVStride+uvDstWidth], srcRow)
 		}
 	}

@@ -57,7 +57,8 @@ func ScaledDimension(src int, mode Mode) int {
 // 4-output pixels per iteration with the published 192/64, 128/128,
 // 64/192 weights and +128 rounding.
 func horizontalLine54(src []byte, srcWidth int, dst []byte) {
-	for i := 0; i+5 <= srcWidth; i += 5 {
+	i := 0
+	for ; i+5 <= srcWidth; i += 5 {
 		a := uint32(src[0])
 		b := uint32(src[1])
 		c := uint32(src[2])
@@ -70,12 +71,44 @@ func horizontalLine54(src []byte, srcWidth int, dst []byte) {
 		src = src[5:]
 		dst = dst[4:]
 	}
+	if rem := srcWidth - i; rem > 0 && len(dst) > 0 {
+		at := func(idx int) uint32 {
+			if idx >= rem {
+				idx = rem - 1
+			}
+			return uint32(src[idx])
+		}
+		a, b, c, d, e := at(0), at(1), at(2), at(3), at(4)
+		out := (rem*4 + 4) / 5
+		if out > len(dst) {
+			out = len(dst)
+		}
+		if out > 0 {
+			dst[0] = byte(a)
+		}
+		if out > 1 {
+			dst[1] = byte((b*192 + c*64 + 128) >> 8)
+		}
+		if out > 2 {
+			dst[2] = byte((c*128 + d*128 + 128) >> 8)
+		}
+		if out > 3 {
+			dst[3] = byte((d*64 + e*192 + 128) >> 8)
+		}
+	}
 }
 
 // verticalBand54 ports vp8_vertical_band_5_4_scale_c
 // (vpx_scale/generic/gen_scalers.c:64-88). For each of destWidth
-// columns, sample 5 source rows and emit 4 output rows.
+// columns, sample 5 source rows and emit up to outRows (1..4) output rows.
 func verticalBand54(src []byte, srcPitch int, dst []byte, dstPitch int, destWidth int) {
+	verticalBand54Rows(src, srcPitch, dst, dstPitch, destWidth, 4)
+}
+
+func verticalBand54Rows(src []byte, srcPitch int, dst []byte, dstPitch int, destWidth, outRows int) {
+	if outRows <= 0 {
+		return
+	}
 	for range destWidth {
 		a := uint32(src[0])
 		b := uint32(src[srcPitch])
@@ -83,9 +116,15 @@ func verticalBand54(src []byte, srcPitch int, dst []byte, dstPitch int, destWidt
 		d := uint32(src[3*srcPitch])
 		e := uint32(src[4*srcPitch])
 		dst[0] = byte(a)
-		dst[dstPitch] = byte((b*192 + c*64 + 128) >> 8)
-		dst[2*dstPitch] = byte((c*128 + d*128 + 128) >> 8)
-		dst[3*dstPitch] = byte((d*64 + e*192 + 128) >> 8)
+		if outRows > 1 {
+			dst[dstPitch] = byte((b*192 + c*64 + 128) >> 8)
+		}
+		if outRows > 2 {
+			dst[2*dstPitch] = byte((c*128 + d*128 + 128) >> 8)
+		}
+		if outRows > 3 {
+			dst[3*dstPitch] = byte((d*64 + e*192 + 128) >> 8)
+		}
 		src = src[1:]
 		dst = dst[1:]
 	}
@@ -95,7 +134,8 @@ func verticalBand54(src []byte, srcPitch int, dst []byte, dstPitch int, destWidt
 // (vpx_scale/generic/gen_scalers.c:110-135). 5-input → 3-output with
 // 85/171 weights.
 func horizontalLine53(src []byte, srcWidth int, dst []byte) {
-	for i := 0; i+5 <= srcWidth; i += 5 {
+	i := 0
+	for ; i+5 <= srcWidth; i += 5 {
 		a := uint32(src[0])
 		b := uint32(src[1])
 		c := uint32(src[2])
@@ -107,11 +147,40 @@ func horizontalLine53(src []byte, srcWidth int, dst []byte) {
 		src = src[5:]
 		dst = dst[3:]
 	}
+	if rem := srcWidth - i; rem > 0 && len(dst) > 0 {
+		at := func(idx int) uint32 {
+			if idx >= rem {
+				idx = rem - 1
+			}
+			return uint32(src[idx])
+		}
+		a, b, c, d, e := at(0), at(1), at(2), at(3), at(4)
+		out := (rem*3 + 4) / 5
+		if out > len(dst) {
+			out = len(dst)
+		}
+		if out > 0 {
+			dst[0] = byte(a)
+		}
+		if out > 1 {
+			dst[1] = byte((b*85 + c*171 + 128) >> 8)
+		}
+		if out > 2 {
+			dst[2] = byte((d*171 + e*85 + 128) >> 8)
+		}
+	}
 }
 
 // verticalBand53 ports vp8_vertical_band_5_3_scale_c
-// (vpx_scale/generic/gen_scalers.c:137-160).
+// (vpx_scale/generic/gen_scalers.c:137-160). Emits up to outRows (1..3) rows.
 func verticalBand53(src []byte, srcPitch int, dst []byte, dstPitch int, destWidth int) {
+	verticalBand53Rows(src, srcPitch, dst, dstPitch, destWidth, 3)
+}
+
+func verticalBand53Rows(src []byte, srcPitch int, dst []byte, dstPitch int, destWidth, outRows int) {
+	if outRows <= 0 {
+		return
+	}
 	for range destWidth {
 		a := uint32(src[0])
 		b := uint32(src[srcPitch])
@@ -119,8 +188,12 @@ func verticalBand53(src []byte, srcPitch int, dst []byte, dstPitch int, destWidt
 		d := uint32(src[3*srcPitch])
 		e := uint32(src[4*srcPitch])
 		dst[0] = byte(a)
-		dst[dstPitch] = byte((b*85 + c*171 + 128) >> 8)
-		dst[2*dstPitch] = byte((d*171 + e*85 + 128) >> 8)
+		if outRows > 1 {
+			dst[dstPitch] = byte((b*85 + c*171 + 128) >> 8)
+		}
+		if outRows > 2 {
+			dst[2*dstPitch] = byte((d*171 + e*85 + 128) >> 8)
+		}
 		src = src[1:]
 		dst = dst[1:]
 	}
@@ -130,10 +203,14 @@ func verticalBand53(src []byte, srcPitch int, dst []byte, dstPitch int, destWidt
 // (vpx_scale/generic/gen_scalers.c:181-198). Point-sample every other
 // source pixel.
 func horizontalLine21(src []byte, srcWidth int, dst []byte) {
-	for i := 0; i+2 <= srcWidth; i += 2 {
+	i := 0
+	for ; i+2 <= srcWidth; i += 2 {
 		dst[0] = src[0]
 		src = src[2:]
 		dst = dst[1:]
+	}
+	if i < srcWidth && len(dst) > 0 {
+		dst[0] = src[0]
 	}
 }
 
