@@ -59,7 +59,7 @@ func (e *VP9SpatialSVCEncoder) LastLayerQuantizers() (
 	internal [VP9MaxSpatialLayers]int,
 	ok [VP9MaxSpatialLayers]bool,
 ) {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return public, internal, ok
 	}
 	for i := 0; i < int(e.layerCount); i++ {
@@ -78,11 +78,18 @@ func (e *VP9SpatialSVCEncoder) LastLayerQuantizers() (
 	return public, internal, ok
 }
 
+type vp9SpatialSVCEncoderState uint8
+
+const (
+	vp9SpatialSVCEncoderClosed vp9SpatialSVCEncoderState = iota // zero value is closed
+	vp9SpatialSVCEncoderOpen
+)
+
 // VP9SpatialSVCEncoder encodes a complete VP9 spatial-SVC access unit into one
 // VP9 superframe. The zero value is closed; construct with
 // [NewVP9SpatialSVCEncoder].
 type VP9SpatialSVCEncoder struct {
-	closed               bool
+	state                vp9SpatialSVCEncoderState
 	layerCount           uint8
 	interLayerPrediction bool
 	layers               [VP9MaxSpatialLayers]*VP9Encoder
@@ -92,6 +99,10 @@ type VP9SpatialSVCEncoder struct {
 	// libvpx carries cpi->alt_fb_idx across no-temporal SVC layers; fixed
 	// temporal modes overwrite it from their per-frame slot tables.
 	noTemporalAltRefIdx uint8
+}
+
+func (e *VP9SpatialSVCEncoder) isClosed() bool {
+	return e == nil || e.state != vp9SpatialSVCEncoderOpen
 }
 
 // NewVP9SpatialSVCEncoder creates a VP9 spatial-SVC encoder with one internal
@@ -134,6 +145,7 @@ func NewVP9SpatialSVCEncoder(opts VP9SpatialSVCEncoderOptions) (*VP9SpatialSVCEn
 		return nil, err
 	}
 	svc := &VP9SpatialSVCEncoder{
+		state:                vp9SpatialSVCEncoderOpen,
 		layerCount:           opts.LayerCount,
 		interLayerPrediction: opts.InterLayerPrediction,
 		scalabilityStructure: vp9SpatialSVCScalabilityStructure(widths,
@@ -482,7 +494,7 @@ func (e *VP9SpatialSVCEncoder) EncodeInto(srcs []*image.YCbCr, dst []byte) (int,
 // a VP9 superframe. srcs must contain exactly LayerCount images ordered from
 // base layer to highest layer.
 func (e *VP9SpatialSVCEncoder) EncodeIntoWithResult(srcs []*image.YCbCr, dst []byte) (VP9SpatialSVCEncodeResult, error) {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return VP9SpatialSVCEncodeResult{}, ErrClosed
 	}
 	return e.EncodeActiveLayersIntoWithResult(srcs, dst, int(e.layerCount))
@@ -502,7 +514,7 @@ func (e *VP9SpatialSVCEncoder) EncodeActiveLayersIntoWithResult(
 	dst []byte,
 	activeLayerCount int,
 ) (VP9SpatialSVCEncodeResult, error) {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return VP9SpatialSVCEncodeResult{}, ErrClosed
 	}
 	parentCount := int(e.layerCount)
@@ -673,7 +685,7 @@ func (e *VP9SpatialSVCEncoder) LayerEncoder(layerID uint8) (*VP9Encoder, error) 
 }
 
 func (e *VP9SpatialSVCEncoder) layerEncoder(layerID uint8) (*VP9Encoder, error) {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return nil, ErrClosed
 	}
 	if layerID >= e.layerCount {
@@ -1194,7 +1206,7 @@ func (e *VP9SpatialSVCEncoder) CopyLayerReferenceFrame(layerID uint8,
 // references the just-coded lower spatial layer; when disabled, all spatial
 // layers encode independently while keeping the same superframe/RTP structure.
 func (e *VP9SpatialSVCEncoder) SetInterLayerPrediction(enabled bool) error {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return ErrClosed
 	}
 	count := int(e.layerCount)
@@ -1237,7 +1249,7 @@ func (e *VP9SpatialSVCEncoder) SetInterLayerPrediction(enabled bool) error {
 // every spatial layer. Each layer derives its temporal bitrate split from that
 // layer's TargetBitrateKbps.
 func (e *VP9SpatialSVCEncoder) SetTemporalScalability(cfg TemporalScalabilityConfig) error {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return ErrClosed
 	}
 	temporalMode := TemporalLayeringOneLayer
@@ -1289,7 +1301,7 @@ func (e *VP9SpatialSVCEncoder) SetTemporalScalability(cfg TemporalScalabilityCon
 // in subsequent access units. The override remains active until changed or
 // SetTemporalScalability replaces the schedule.
 func (e *VP9SpatialSVCEncoder) SetTemporalLayerID(layerID int) error {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return ErrClosed
 	}
 	var next [VP9MaxSpatialLayers]temporalState
@@ -1315,7 +1327,7 @@ func (e *VP9SpatialSVCEncoder) SetTemporalLayerID(layerID int) error {
 // spatial layers remain inter frames so they refresh their own reference slots
 // without overwriting lower-layer decoder state.
 func (e *VP9SpatialSVCEncoder) ForceKeyFrame() {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return
 	}
 	if e.interLayerPrediction {
@@ -1330,7 +1342,7 @@ func (e *VP9SpatialSVCEncoder) ForceKeyFrame() {
 // IsKeyFrameNext reports whether any layer in the next access unit is due to
 // emit a key frame.
 func (e *VP9SpatialSVCEncoder) IsKeyFrameNext() bool {
-	if e == nil || e.closed {
+	if e.isClosed() {
 		return false
 	}
 	count := int(e.layerCount)
@@ -1351,7 +1363,7 @@ func (e *VP9SpatialSVCEncoder) Close() error {
 	if e == nil {
 		return ErrClosed
 	}
-	if e.closed {
+	if e.state != vp9SpatialSVCEncoderOpen {
 		return nil
 	}
 	for i := 0; i < int(e.layerCount); i++ {
@@ -1359,7 +1371,7 @@ func (e *VP9SpatialSVCEncoder) Close() error {
 			_ = e.layers[i].Close()
 		}
 	}
-	e.closed = true
+	e.state = vp9SpatialSVCEncoderClosed
 	return nil
 }
 

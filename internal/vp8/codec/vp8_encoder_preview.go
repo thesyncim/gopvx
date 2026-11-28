@@ -31,11 +31,20 @@ func (e *VP8Encoder) SetPreviewPostProcessConfig(flags PostProcessFlag, deblocki
 	return e.setPreviewPostProcessConfig(flags, deblockingLevel, true, noiseLevel)
 }
 
+type vp8PreviewState uint8
+
+const (
+	vp8PreviewEmpty              vp8PreviewState = iota // no preview frame recorded
+	vp8PreviewSuppressed                                // hidden alt-ref frame; preview suppressed
+	vp8PreviewRawReady                                  // raw preview ready; postprocess not yet applied
+	vp8PreviewPostprocessedReady                        // postprocessed preview cached in e.preview
+)
+
 func (e *VP8Encoder) setPreviewPostProcessConfig(flags PostProcessFlag, deblockingLevel int, deblockingLevelSet bool, noiseLevel int) error {
 	if err := validateVP8PostProcessConfig(flags, deblockingLevel, deblockingLevelSet, noiseLevel); err != nil {
 		return err
 	}
-	if e.previewFrameValid {
+	if e.previewState == vp8PreviewRawReady || e.previewState == vp8PreviewPostprocessedReady {
 		if err := e.ensurePreviewPostProcessState(flags, noiseLevel); err != nil {
 			return err
 		}
@@ -44,7 +53,9 @@ func (e *VP8Encoder) setPreviewPostProcessConfig(flags PostProcessFlag, deblocki
 	e.previewPostProcessDeblockingLevel = deblockingLevel
 	e.previewPostProcessDeblockingLevelSet = deblockingLevelSet
 	e.previewPostProcessNoiseLevel = noiseLevel
-	e.previewPostprocessedValid = false
+	if e.previewState == vp8PreviewPostprocessedReady {
+		e.previewState = vp8PreviewRawReady
+	}
 	return nil
 }
 
@@ -62,19 +73,20 @@ func (e *VP8Encoder) currentFrameImage() *vp8common.Image {
 }
 
 func (e *VP8Encoder) PreviewFrame() (Image, bool) {
-	if e == nil || e.closed || !e.previewFrameValid || e.previewFrameSuppressed {
+	if e == nil || e.closed ||
+		(e.previewState != vp8PreviewRawReady && e.previewState != vp8PreviewPostprocessedReady) {
 		return Image{}, false
 	}
 	if e.previewPostProcessFlags == 0 {
 		return publicImageFromVP8(e.currentFrameImage()), true
 	}
-	if e.previewPostprocessedValid {
+	if e.previewState == vp8PreviewPostprocessedReady {
 		return publicImageFromVP8(&e.preview.Img), true
 	}
 	if err := e.applyPreviewPostProcess(); err != nil {
 		return Image{}, false
 	}
-	e.previewPostprocessedValid = true
+	e.previewState = vp8PreviewPostprocessedReady
 	return publicImageFromVP8(&e.preview.Img), true
 }
 
@@ -156,9 +168,11 @@ func (e *VP8Encoder) applyPreviewPostProcess() error {
 }
 
 func (e *VP8Encoder) setPreviewFrame(frameType vp8common.FrameType, baseQIndex int, loopFilterLevel uint8, suppressed bool) {
-	e.previewFrameValid = true
-	e.previewFrameSuppressed = suppressed
-	e.previewPostprocessedValid = false
+	if suppressed {
+		e.previewState = vp8PreviewSuppressed
+	} else {
+		e.previewState = vp8PreviewRawReady
+	}
 	e.previewFrameType = frameType
 	e.previewBaseQIndex = baseQIndex
 	e.previewLoopFilterLevel = loopFilterLevel
@@ -166,9 +180,7 @@ func (e *VP8Encoder) setPreviewFrame(frameType vp8common.FrameType, baseQIndex i
 }
 
 func (e *VP8Encoder) clearPreviewFrame() {
-	e.previewFrameValid = false
-	e.previewFrameSuppressed = false
-	e.previewPostprocessedValid = false
+	e.previewState = vp8PreviewEmpty
 	e.previewFrameType = 0
 	e.previewBaseQIndex = 0
 	e.previewLoopFilterLevel = 0

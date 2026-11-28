@@ -84,7 +84,7 @@ func (e *VP9Encoder) SetRealtimeTarget(target RealtimeTarget) error {
 			target.Width, target.Height); err != nil {
 			return err
 		}
-		if e.vp9LookaheadSize() != 0 || e.autoAltRefPendingSet ||
+		if e.vp9LookaheadSize() != 0 || e.autoAltRefState == vp9AutoAltRefEmittedWithPending ||
 			(e.frameParallel != nil && e.frameParallel.hasPendingResults()) {
 			return ErrFrameNotReady
 		}
@@ -335,7 +335,7 @@ func (e *VP9Encoder) SetAutoAltRef(enabled bool) error {
 	if e.opts.AutoAltRef == enabled {
 		return nil
 	}
-	if e.vp9LookaheadSize() != 0 || e.autoAltRefPendingSet ||
+	if e.vp9LookaheadSize() != 0 || e.autoAltRefState == vp9AutoAltRefEmittedWithPending ||
 		(e.frameParallel != nil && e.frameParallel.hasPendingResults()) {
 		return ErrFrameNotReady
 	}

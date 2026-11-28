@@ -658,9 +658,7 @@ type VP8Encoder struct {
 	dequants                        [vp8common.MaxMBSegments]vp8common.MacroblockDequant
 	reconstructScratch              vp8dec.IntraReconstructionScratch
 	fastCoeffScratch                vp8FastCoeffScratch
-	previewFrameValid               bool
-	previewFrameSuppressed          bool
-	previewPostprocessedValid       bool
+	previewState                    vp8PreviewState
 	previewFrameType                vp8common.FrameType
 	previewBaseQIndex               int
 	previewLoopFilterLevel          uint8

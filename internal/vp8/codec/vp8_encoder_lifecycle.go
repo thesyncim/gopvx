@@ -43,7 +43,6 @@ func (e *VP8Encoder) Reset() {
 	e.previewPostProcessNoiseLevel = 0
 	e.preview = vp8common.FrameBuffer{}
 	e.previewPostprocScratch = nil
-	e.previewPostprocessedValid = false
 	e.previewPostprocState = vp8dec.PostProcessState{}
 	e.cyclicRefreshIndex = 0
 	e.segmentationHeaderEnabled = false

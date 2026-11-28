@@ -172,14 +172,22 @@ type VP9MultiResolutionEncoderOptions struct {
 	ShareMotionVectors bool
 }
 
+type vp9MultiResolutionEncoderState uint8
+
+const (
+	vp9MultiResolutionEncoderClosed vp9MultiResolutionEncoderState = iota // zero value is closed
+	vp9MultiResolutionEncoderOpen
+)
+
 // VP9MultiResolutionEncoder is libvpx's
 // vp9_multi_resolution_encoder pattern adapted for govpx. It owns
 // LayerCount independent VP9Encoder instances and emits one VP9
 // bitstream per resolution into a caller-provided per-layer dst
 // buffer. Each per-layer encoder is invoked in parallel on a
-// downscaled copy of the input frame.
+// downscaled copy of the input frame. The zero value is closed;
+// construct with [NewVP9MultiResolutionEncoder].
 type VP9MultiResolutionEncoder struct {
-	closed             bool
+	state              vp9MultiResolutionEncoderState
 	count              int
 	layers             [MaxMultiResLayers]*VP9Encoder
 	layerWidths        [MaxMultiResLayers]int
@@ -298,6 +306,7 @@ func NewVP9MultiResolutionEncoder(opts VP9MultiResolutionEncoderOptions) (*VP9Mu
 	}
 
 	mre := &VP9MultiResolutionEncoder{
+		state:              vp9MultiResolutionEncoderOpen,
 		count:              count,
 		shareMotionVectors: opts.ShareMotionVectors,
 		resultSlab:         make([]VP9EncodeResult, count),
@@ -449,7 +458,7 @@ func (e *VP9MultiResolutionEncoder) LayerCount() int {
 // encoder; Close on the multi-resolution encoder releases every
 // layer.
 func (e *VP9MultiResolutionEncoder) LayerEncoder(i int) (*VP9Encoder, error) {
-	if e == nil || e.closed {
+	if e == nil || e.state != vp9MultiResolutionEncoderOpen {
 		return nil, ErrClosed
 	}
 	if i < 0 || i >= e.count {
@@ -463,7 +472,7 @@ func (e *VP9MultiResolutionEncoder) LayerEncoder(i int) (*VP9Encoder, error) {
 // keyframes across every resolution together so a simulcast pipeline
 // can recover all streams with one cue.
 func (e *VP9MultiResolutionEncoder) ForceKeyFrame() {
-	if e == nil || e.closed {
+	if e == nil || e.state != vp9MultiResolutionEncoderOpen {
 		return
 	}
 	for i := 0; i < e.count; i++ {
@@ -474,7 +483,7 @@ func (e *VP9MultiResolutionEncoder) ForceKeyFrame() {
 // IsKeyFrameNext reports whether any layer is due to emit a key
 // frame next.
 func (e *VP9MultiResolutionEncoder) IsKeyFrameNext() bool {
-	if e == nil || e.closed {
+	if e == nil || e.state != vp9MultiResolutionEncoderOpen {
 		return false
 	}
 	for i := 0; i < e.count; i++ {
@@ -500,7 +509,7 @@ func (e *VP9MultiResolutionEncoder) IsKeyFrameNext() bool {
 func (e *VP9MultiResolutionEncoder) EncodeIntoWithFlagsResult(img *image.YCbCr,
 	dsts [][]byte, flags EncodeFlags,
 ) ([]VP9EncodeResult, error) {
-	if e == nil || e.closed {
+	if e == nil || e.state != vp9MultiResolutionEncoderOpen {
 		return nil, ErrClosed
 	}
 	if img == nil {
@@ -623,7 +632,7 @@ func (e *VP9MultiResolutionEncoder) EncodeIntoWithResult(img *image.YCbCr,
 // (when any layer was configured with LookaheadFrames > 0). It
 // returns ErrFrameNotReady when no layer has a queued frame.
 func (e *VP9MultiResolutionEncoder) FlushIntoWithResult(dsts [][]byte) ([]VP9EncodeResult, error) {
-	if e == nil || e.closed {
+	if e == nil || e.state != vp9MultiResolutionEncoderOpen {
 		return nil, ErrClosed
 	}
 	if len(dsts) != e.count {
@@ -681,7 +690,7 @@ func (e *VP9MultiResolutionEncoder) Close() error {
 	if e == nil {
 		return ErrClosed
 	}
-	if e.closed {
+	if e.state != vp9MultiResolutionEncoderOpen {
 		return nil
 	}
 	// Shut down persistent worker goroutines before releasing the
@@ -701,7 +710,7 @@ func (e *VP9MultiResolutionEncoder) Close() error {
 			_ = e.layers[i].Close()
 		}
 	}
-	e.closed = true
+	e.state = vp9MultiResolutionEncoderClosed
 	return nil
 }
 

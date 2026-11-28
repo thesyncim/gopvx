@@ -29,9 +29,7 @@ func (e *VP9Encoder) resetVP9ProducerTokens() {
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
 	s.used = 0
-	s.active = false
-	s.ready = false
-	s.started = false
+	s.phase = vp9ProducerTokenIdle
 }
 
 func (e *VP9Encoder) abortVP9ProducerTokens() {
@@ -39,13 +37,11 @@ func (e *VP9Encoder) abortVP9ProducerTokens() {
 		return
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
-	if s.started && e.vp9TokenCollect.active && e.vp9TokenCollect.err == nil {
+	if s.phase == vp9ProducerTokenStreaming && e.vp9TokenCollect.active && e.vp9TokenCollect.err == nil {
 		e.vp9TokenCollect.err = encoder.ErrTokenBufferFull
 	}
 	s.used = 0
-	s.active = false
-	s.ready = false
-	s.started = false
+	s.phase = vp9ProducerTokenIdle
 }
 
 func (e *VP9Encoder) beginVP9ProducerTokens(miRow, miCol int,
@@ -56,9 +52,7 @@ func (e *VP9Encoder) beginVP9ProducerTokens(miRow, miCol int,
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
 	s.used = 0
-	s.active = false
-	s.ready = false
-	s.started = false
+	s.phase = vp9ProducerTokenIdle
 	s.miRow, s.miCol, s.bsize, s.txSize = miRow, miCol, bsize, txSize
 	aboveOffsets, leftOffsets := e.vp9EncoderPlaneContextOffsets(miRow, miCol)
 	for plane := range vp9dec.MaxMbPlane {
@@ -79,7 +73,7 @@ func (e *VP9Encoder) beginVP9ProducerTokens(miRow, miCol int,
 		copy(s.above[plane][:aboveLen], pd.AboveContext[aboveOff:aboveOff+aboveLen])
 		copy(s.left[plane][:leftLen], pd.LeftContext[leftOff:leftOff+leftLen])
 	}
-	s.active = true
+	s.phase = vp9ProducerTokenBufferingEOB
 	return true
 }
 
@@ -97,7 +91,8 @@ func (e *VP9Encoder) stageVP9ProducerBlock(plane int, txSize common.TxSize,
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
 	step := 1 << uint(txSize)
-	if !s.active || rr < 0 || cc < 0 || rr+step > s.leftLen[plane] ||
+	if (s.phase != vp9ProducerTokenBufferingEOB && s.phase != vp9ProducerTokenStreaming) ||
+		rr < 0 || cc < 0 || rr+step > s.leftLen[plane] ||
 		cc+step > s.aboveLen[plane] {
 		return false
 	}
@@ -107,7 +102,7 @@ func (e *VP9Encoder) stageVP9ProducerBlock(plane int, txSize common.TxSize,
 	if plane > 0 {
 		planeType = 1
 	}
-	if !s.started && eob == 0 {
+	if s.phase == vp9ProducerTokenBufferingEOB && eob == 0 {
 		if s.used >= len(s.pending) {
 			return false
 		}
@@ -120,20 +115,20 @@ func (e *VP9Encoder) stageVP9ProducerBlock(plane int, txSize common.TxSize,
 	} else {
 		maxEob := vp9dec.MaxEobForTxSize(txSize)
 		needed := maxEob
-		if !s.started {
+		if s.phase == vp9ProducerTokenBufferingEOB {
 			needed += s.used
 		}
 		if e.vp9TokenFrame.Used < 0 ||
 			needed > len(e.vp9TokenFrame.Tokens)-e.vp9TokenFrame.Used {
 			return false
 		}
-		if !s.started {
+		if s.phase == vp9ProducerTokenBufferingEOB {
 			pending := s.pending[:s.used]
 			if !e.vp9TokenFrame.AppendTokens(pending) ||
 				!encoder.CountCoefEOBTokens(pending, vp9CoefBranchStats(counts)) {
 				return false
 			}
-			s.started = true
+			s.phase = vp9ProducerTokenStreaming
 		}
 		start := e.vp9TokenFrame.Used
 		n, stagedEOB, ok := encoder.StageCoefBlock(
@@ -175,9 +170,19 @@ func (e *VP9Encoder) finishVP9ProducerTokens(hasResidue bool) {
 		return
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
-	if !s.active || !s.started || !hasResidue {
-		s.active = false
-		s.ready = false
+	if s.phase == vp9ProducerTokenStreaming && !hasResidue {
+		// Tokens were already appended to e.vp9TokenFrame; poison collection so
+		// the frame falls back cleanly instead of emitting orphaned tokens.
+		if e.vp9TokenCollect.active && e.vp9TokenCollect.err == nil {
+			e.vp9TokenCollect.err = encoder.ErrTokenBufferFull
+		}
+		s.used = 0
+		s.phase = vp9ProducerTokenIdle
+		return
+	}
+	if s.phase != vp9ProducerTokenStreaming || !hasResidue {
+		s.used = 0
+		s.phase = vp9ProducerTokenIdle
 		return
 	}
 	aboveOffsets, leftOffsets := e.vp9EncoderPlaneContextOffsets(s.miRow, s.miCol)
@@ -188,8 +193,8 @@ func (e *VP9Encoder) finishVP9ProducerTokens(hasResidue bool) {
 		copy(pd.LeftContext[leftOffsets[plane]:leftOffsets[plane]+s.leftLen[plane]],
 			s.left[plane][:s.leftLen[plane]])
 	}
-	s.active = false
-	s.ready = true
+	s.used = 0
+	s.phase = vp9ProducerTokenReady
 }
 
 func (e *VP9Encoder) consumeVP9ProducerTokens(miRow, miCol int,
@@ -199,10 +204,10 @@ func (e *VP9Encoder) consumeVP9ProducerTokens(miRow, miCol int,
 		return false
 	}
 	s := &e.vp9BlockCoeffScratch().producerTok
-	if !s.ready {
+	if s.phase != vp9ProducerTokenReady {
 		return false
 	}
-	s.ready = false
+	s.phase = vp9ProducerTokenIdle
 	if s.miRow != miRow || s.miCol != miCol || s.bsize != bsize ||
 		s.txSize != txSize {
 		e.vp9TokenCollect.err = encoder.ErrTokenBufferFull

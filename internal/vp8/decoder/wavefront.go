@@ -1,6 +1,7 @@
 package decoder
 
 import (
+	"errors"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -63,9 +64,23 @@ type wavefrontJob struct {
 //
 // A dedicated loop-filter worker runs concurrently two rows behind the
 // reconstruction wavefront, matching libvpx's row-thread dependency contract.
+// ErrWavefrontPoolClosed is returned when a decode job is submitted to a
+// closed WavefrontPool.
+var ErrWavefrontPoolClosed = errors.New("govpx: wavefront pool closed")
+
+type wavefrontPoolState uint8
+
+const (
+	wavefrontPoolIdle    wavefrontPoolState = iota // constructed; goroutines not started
+	wavefrontPoolRunning                           // worker goroutines running
+	wavefrontPoolClosed                            // terminal; goroutines stopped and joined
+)
+
+// WavefrontPool owns persistent row-parallel VP8 decoding workers and a
+// dedicated loop-filter worker.
 type WavefrontPool struct {
 	mu          sync.Mutex
-	closed      bool
+	state       wavefrontPoolState
 	maxWorkers  int
 	bgWorkers   []wavefrontWorker
 	lfStartCh   chan struct{}
@@ -97,9 +112,14 @@ func NewWavefrontPool(threads int) *WavefrontPool {
 	}
 }
 
-func (p *WavefrontPool) ensureStarted() {
-	if len(p.bgWorkers) > 0 || p.lfStartCh != nil {
-		return
+func (p *WavefrontPool) ensureStarted() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch p.state {
+	case wavefrontPoolClosed:
+		return false
+	case wavefrontPoolRunning:
+		return true
 	}
 	bgCount := p.maxWorkers - 1
 	p.bgWorkers = make([]wavefrontWorker, bgCount)
@@ -115,6 +135,8 @@ func (p *WavefrontPool) ensureStarted() {
 	p.lfDoneCh = make(chan struct{}, 1)
 	p.exitWg.Add(1)
 	go p.runLoopFilterWorker()
+	p.state = wavefrontPoolRunning
+	return true
 }
 
 // Close shuts down all background goroutines owned by the pool.
@@ -123,19 +145,24 @@ func (p *WavefrontPool) Close() {
 		return
 	}
 	p.mu.Lock()
-	if p.closed {
+	if p.state == wavefrontPoolClosed {
 		p.mu.Unlock()
 		return
 	}
-	p.closed = true
-	for i := range p.bgWorkers {
-		close(p.bgWorkers[i].startCh)
-	}
-	if p.lfStartCh != nil {
-		close(p.lfStartCh)
+	wasRunning := p.state == wavefrontPoolRunning
+	p.state = wavefrontPoolClosed
+	if wasRunning {
+		for i := range p.bgWorkers {
+			close(p.bgWorkers[i].startCh)
+		}
+		if p.lfStartCh != nil {
+			close(p.lfStartCh)
+		}
 	}
 	p.mu.Unlock()
-	p.exitWg.Wait()
+	if wasRunning {
+		p.exitWg.Wait()
+	}
 }
 
 func (p *WavefrontPool) runWavefrontWorker(w *wavefrontWorker) {
@@ -234,7 +261,9 @@ func (p *WavefrontPool) DecodeReconstructLoopFilterWavefront(
 		common.InitLoopFilterFrame(lfi, int(header.Level), loopFilterFrameConfig(header, segmentation))
 	}
 
-	p.ensureStarted()
+	if !p.ensureStarted() {
+		return ErrWavefrontPoolClosed
+	}
 
 	workers := EffectiveWavefrontWorkers(p.maxWorkers, partitions, rows)
 	if cap(p.aboveGrid) < required {
