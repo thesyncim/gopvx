@@ -701,6 +701,9 @@ func parseScalabilityStructure(packet []byte) (ScalabilityStructure, int, error)
 		}
 		count := int(packet[off])
 		off++
+		if len(packet)-off < count {
+			return ScalabilityStructure{}, 0, vpxerrors.ErrInvalidVP9Data
+		}
 		if count != 0 {
 			ss.PictureGroups = make([]PictureGroup, count)
 		}

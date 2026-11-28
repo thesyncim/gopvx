@@ -276,7 +276,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictBlockHighBD(
 				return false
 			}
 			ref := d.vp9PredictRefFrame(refSlot)
-			if ref == nil || !ref.valid {
+			if !vp9RefMatchesHeaderFormat(ref, hdr) {
 				return false
 			}
 			var sf *vp9dec.ScaleFactors
