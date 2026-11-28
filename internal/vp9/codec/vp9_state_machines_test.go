@@ -150,3 +150,12 @@ func TestVP9DecoderTileWorkerPoolDoubleShutdownNoPanic(t *testing.T) {
 	p.shutdown()
 	p.shutdown() // must be idempotent, no close-of-closed-channel panic
 }
+
+func TestVP9DecoderLoopFilterPoolDoubleShutdownNoPanic(t *testing.T) {
+	p := newVP9DecoderLoopFilterPool(2)
+	if p == nil {
+		t.Fatal("newVP9DecoderLoopFilterPool(2) = nil")
+	}
+	p.shutdown()
+	p.shutdown() // must be idempotent, no close-of-closed-channel panic
+}

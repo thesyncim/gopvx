@@ -29,7 +29,7 @@ func BenchmarkMLPartitionAndReuseNative(b *testing.B) {
 			}
 			e.intProSrcBordered.Pixels = src
 			ctx.srcStride, ctx.baseQindex, ctx.speed = 64, 128, 8
-			ctx.ready, ctx.frameValid = true, true
+			ctx.phase = vp9MLPartitionReady
 			var img image.YCbCr
 			var dq vp9dec.DequantTables
 			inter := vp9InterEncodeState{img: &img, dq: &dq}
@@ -38,7 +38,7 @@ func BenchmarkMLPartitionAndReuseNative(b *testing.B) {
 				// One immutable classifier input per frame's SB; the partition walk
 				// and the subsequent pickmode predictor-reuse query both consume it.
 				e.vp9ResetMLPartitionCache(16, 16)
-				ctx.frameValid = true
+				ctx.phase = vp9MLPartitionUnavailable
 				mlCacheNativeSink, _ = e.vp9NonrdPickPartition(ctx, 16, 16, 0, 0, bs)
 				mlCacheNativeReady = e.vp9NonrdReuseInterPredReady(&inter, 16, 16, 0, 0, bs, true)
 			}
@@ -58,7 +58,7 @@ func TestVP9MLPartitionClassifierCache(t *testing.T) {
 		}
 		ctx.srcStride = 64
 		ctx.baseQindex, ctx.speed = 32+frame*47, 4+frame
-		ctx.ready, ctx.frameValid = true, true
+		ctx.phase = vp9MLPartitionReady
 		for i := range src {
 			src[i] = byte(i*13 + frame*59)
 			ctx.estPred[i] = byte(i*7 + frame*19)
@@ -95,7 +95,7 @@ func TestVP9MLPartitionClassifierCache(t *testing.T) {
 				t.Fatal("non-tree window changed classification/cache")
 			}
 		}
-		ctx.ready = false
+		ctx.phase = vp9MLPartitionUnavailable
 		if got := vp9MLPredictVarPartitioningCached(common.Block64x64, 0, 0, src, ctx); got != vp9MLPredictNone1 {
 			t.Fatal("unready context returned cached classification")
 		}
@@ -180,8 +180,7 @@ func TestVP9MLPredictVarPartitioningSyntheticUniform(t *testing.T) {
 		srcVisibleH: 64,
 		baseQindex:  128,
 		speed:       8,
-		ready:       true,
-		frameValid:  true,
+		phase:       vp9MLPartitionReady,
 	}
 
 	// Compute expected score via the libvpx float-exact reference

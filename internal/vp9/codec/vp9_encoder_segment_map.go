@@ -128,7 +128,7 @@ func (e *VP9Encoder) vp9DynamicSegmentID(miRow int, miCol int,
 		}
 		return segID, true
 	}
-	if e.opts.AQMode == VP9AQPerceptual && e.perceptualAQ.Ready {
+	if e.opts.AQMode == VP9AQPerceptual && e.perceptualAQ.IsReady() {
 		segID := e.perceptualAQ.SegmentIDForBlock(miRow, miCol)
 		if segID == vp9ActiveMapSegmentActive && activeMapNeedsSegment {
 			return vp9ActiveMapSegmentInactive, true

@@ -64,9 +64,17 @@ const (
 // segments holds the per-SB segment_id assignment computed by
 // wiener_var_segment (vp9_encodeframe.c:3560), keyed by mi_row/mi_col
 // stepped by MI_BLOCK_SIZE = 8.
+// PerceptualAQPhase is the explicit lifecycle state of [PerceptualAQState].
+type PerceptualAQPhase uint8
+
+const (
+	PerceptualAQDisabled PerceptualAQPhase = iota
+	PerceptualAQEnabled
+	PerceptualAQReady
+)
+
 type PerceptualAQState struct {
-	Enabled bool
-	Ready   bool
+	Phase PerceptualAQPhase
 
 	mbRows int
 	mbCols int
@@ -89,11 +97,22 @@ type PerceptualAQState struct {
 	deltas [vp9dec.MaxSegments]int16
 }
 
+// IsEnabled reports whether perceptual AQ is configured on.
+func (s *PerceptualAQState) IsEnabled() bool {
+	return s != nil && s.Phase != PerceptualAQDisabled
+}
+
+// IsReady reports whether perceptual AQ has valid segmentation for the current frame.
+func (s *PerceptualAQState) IsReady() bool {
+	return s != nil && s.Phase == PerceptualAQReady
+}
+
 // Configure enables or disables perceptual AQ at construction time.
 func (s *PerceptualAQState) Configure(enabled bool) {
-	s.Enabled = enabled
-	s.Ready = false
-	if !enabled {
+	if enabled {
+		s.Phase = PerceptualAQEnabled
+	} else {
+		s.Phase = PerceptualAQDisabled
 		s.mbWienerVariance = nil
 		s.kmeansData = nil
 		s.segments = nil
@@ -114,14 +133,16 @@ func (s *PerceptualAQState) Configure(enabled bool) {
 // pass and inherit the previous show-frame segmentation, exactly as
 // libvpx does (vp9_disable_segmentation is also gated on show_frame).
 func (s *PerceptualAQState) PrepareFrame(img *image.YCbCr, baseQIndex int, showFrame bool) bool {
-	if !s.Enabled || img == nil {
-		s.Ready = false
+	if !s.IsEnabled() || img == nil {
+		if s.IsEnabled() {
+			s.Phase = PerceptualAQEnabled
+		}
 		return false
 	}
 	if !showFrame {
-		return s.Ready
+		return s.IsReady()
 	}
-	s.Ready = false
+	s.Phase = PerceptualAQEnabled
 	src := img.Y
 	stride := img.YStride
 	width := img.Rect.Dx()
@@ -228,7 +249,7 @@ func (s *PerceptualAQState) PrepareFrame(img *image.YCbCr, baseQIndex int, showF
 				&s.kmeansBoundaries)
 		}
 	}
-	s.Ready = true
+	s.Phase = PerceptualAQReady
 	return true
 }
 
@@ -242,7 +263,7 @@ func (s *PerceptualAQState) PrepareFrame(img *image.YCbCr, baseQIndex int, showF
 // libvpx: vp9/encoder/vp9_segmentation.c:22 vp9_enable_segmentation
 // sets enabled=update_map=update_data=1.
 func (s *PerceptualAQState) SegmentationParams(intraFrame bool) vp9dec.SegmentationParams {
-	if !s.Ready {
+	if !s.IsReady() {
 		return vp9dec.SegmentationParams{}
 	}
 	seg := vp9dec.SegmentationParams{
@@ -277,7 +298,7 @@ func (s *PerceptualAQState) SegmentationParams(intraFrame bool) vp9dec.Segmentat
 // (vp9_encodeframe.c:3560). MI_BLOCK_SIZE is 8, so each SB spans 8 MI
 // rows/cols = 64 luma pixels = 4 MBs per side.
 func (s *PerceptualAQState) SegmentIDForBlock(miRow, miCol int) uint8 {
-	if !s.Ready || len(s.segments) == 0 {
+	if !s.IsReady() || len(s.segments) == 0 {
 		return 0
 	}
 	sbRow := miRow >> 3

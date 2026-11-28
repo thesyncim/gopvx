@@ -134,8 +134,7 @@ func TestVP9PerceptualQIndexQStepRoundtrip(t *testing.T) {
 
 func TestVP9PerceptualSegmentationParamsEmitsAltQOnIntra(t *testing.T) {
 	state := PerceptualAQState{
-		Enabled: true,
-		Ready:   true,
+		Phase: PerceptualAQReady,
 	}
 	state.deltas[0] = -10
 	state.deltas[1] = -5
@@ -162,7 +161,7 @@ func TestVP9PerceptualSegmentationParamsEmitsAltQOnIntra(t *testing.T) {
 }
 
 func TestVP9PerceptualSegmentationParamsInterInheritsData(t *testing.T) {
-	state := PerceptualAQState{Enabled: true, Ready: true}
+	state := PerceptualAQState{Phase: PerceptualAQReady}
 	state.deltas[2] = -3
 	seg := state.SegmentationParams(false)
 	if !seg.Enabled || !seg.UpdateMap {

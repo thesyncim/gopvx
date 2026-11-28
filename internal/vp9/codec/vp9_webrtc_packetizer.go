@@ -2,6 +2,20 @@ package codec
 
 import "errors"
 
+type vp9WebRTCPacketizerState uint8
+
+const (
+	vp9WebRTCPacketizerNormal vp9WebRTCPacketizerState = iota
+	vp9WebRTCPacketizerRecoveryKeyRequired
+)
+
+type vp9WebRTCDropState uint8
+
+const (
+	vp9WebRTCDropNone vp9WebRTCDropState = iota
+	vp9WebRTCDropConsumed
+)
+
 // VP9WebRTCPacketizer owns the 15-bit VP9 RTP PictureID sequence for a
 // WebRTC sender. It advances the PictureID after a frame/access unit has been
 // successfully packetized, and also advances across encoder-dropped frames.
@@ -13,9 +27,9 @@ import "errors"
 type VP9WebRTCPacketizer struct {
 	pictureID             uint16
 	tl0PicIdx             uint8
-	consumedDropPending   bool
+	dropState             vp9WebRTCDropState
 	consumedDropSignature vp9WebRTCDroppedFrameSignature
-	keyFrameRequired      bool
+	state                 vp9WebRTCPacketizerState
 	references            vp9WebRTCReferenceTracker
 	svcLayerCount         int
 	haveSVCLayerCount     bool
@@ -46,7 +60,7 @@ func (p *VP9WebRTCPacketizer) PictureID() uint16 {
 // TL0 pictures can strand receiver dependency tracking on references that will
 // never arrive.
 func (p *VP9WebRTCPacketizer) NeedsKeyFrame() bool {
-	return p != nil && p.keyFrameRequired
+	return p != nil && p.state == vp9WebRTCPacketizerRecoveryKeyRequired
 }
 
 // MarkAccessUnitUnsent tells the packetizer that a VP9 frame/access unit was
@@ -59,8 +73,8 @@ func (p *VP9WebRTCPacketizer) MarkAccessUnitUnsent() {
 	if p == nil {
 		return
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = true
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerRecoveryKeyRequired
 }
 
 // MarkEncodedAccessUnitUnsent tells the packetizer that a coded VP9
@@ -73,8 +87,8 @@ func (p *VP9WebRTCPacketizer) MarkEncodedAccessUnitUnsent() {
 	if p == nil {
 		return
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = true
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerRecoveryKeyRequired
 	p.advancePictureID()
 }
 
@@ -97,7 +111,7 @@ func (p *VP9WebRTCPacketizer) PacketizationSize(
 	if err = p.requireVP9RecoveryKey(r); err != nil {
 		return 0, 0, false, err
 	}
-	p.consumedDropPending = false
+	p.dropState = vp9WebRTCDropNone
 	packets, payloadBytes, err = p.vp9WebRTCPacketizationSize(r, mtu)
 	if err != nil {
 		p.requireVP9RecoveryKeyAfterEncodedPacketizationError(err)
@@ -135,8 +149,8 @@ func (p *VP9WebRTCPacketizer) PacketizeInto(
 		}
 		return packets, payloadBytes, false, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9WebRTCReferences(r, pictureID)
 	p.advancePictureID()
 	return packets, payloadBytes, true, nil
@@ -165,8 +179,8 @@ func (p *VP9WebRTCPacketizer) Packetize(
 		p.requireVP9RecoveryKeyAfterEncodedPacketizationError(err)
 		return nil, false, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9WebRTCReferences(r, pictureID)
 	p.advancePictureID()
 	return payloads, true, nil
@@ -191,7 +205,7 @@ func (p *VP9WebRTCPacketizer) WebRTCNonFlexiblePacketizationSize(
 	if err = p.requireVP9RecoveryKey(r); err != nil {
 		return 0, 0, false, err
 	}
-	p.consumedDropPending = false
+	p.dropState = vp9WebRTCDropNone
 	desc, frame, err := p.vp9WebRTCNonFlexibleDescriptorAndFrame(r,
 		p.pictureID)
 	if err == nil {
@@ -237,8 +251,8 @@ func (p *VP9WebRTCPacketizer) PacketizeWebRTCNonFlexibleInto(
 		}
 		return packets, payloadBytes, false, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9WebRTCReferences(r, pictureID)
 	p.advancePictureID()
 	p.advanceVP9WebRTCNonFlexibleTL0(r)
@@ -311,7 +325,7 @@ func (p *VP9WebRTCPacketizer) SpatialSVCWebRTCPacketizationSize(
 	if err := p.requireVP9SpatialSVCRecoveryKey(r); err != nil {
 		return 0, 0, err
 	}
-	p.consumedDropPending = false
+	p.dropState = vp9WebRTCDropNone
 	packets, payloadBytes, err := p.vp9SpatialSVCWebRTCPacketizationSize(r,
 		mtu)
 	if err != nil {
@@ -344,8 +358,8 @@ func (p *VP9WebRTCPacketizer) PacketizeSpatialSVCWebRTCInto(
 		}
 		return packets, payloadBytes, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9SpatialSVCWebRTCReferences(r, pictureID)
 	p.commitVP9SpatialSVCLayerCount(r)
 	p.advancePictureID()
@@ -370,8 +384,8 @@ func (p *VP9WebRTCPacketizer) PacketizeSpatialSVCWebRTC(
 		p.requireVP9RecoveryKeyAfterEncodedPacketizationError(err)
 		return nil, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9SpatialSVCWebRTCReferences(r, pictureID)
 	p.commitVP9SpatialSVCLayerCount(r)
 	p.advancePictureID()
@@ -392,7 +406,7 @@ func (p *VP9WebRTCPacketizer) SpatialSVCWebRTCNonFlexiblePacketizationSize(
 	if err := p.requireVP9SpatialSVCRecoveryKey(r); err != nil {
 		return 0, 0, err
 	}
-	p.consumedDropPending = false
+	p.dropState = vp9WebRTCDropNone
 	packets, payloadBytes, err := r.WebRTCRTPPacketizationSize(p.pictureID,
 		mtu)
 	if err != nil {
@@ -423,8 +437,8 @@ func (p *VP9WebRTCPacketizer) PacketizeSpatialSVCWebRTCNonFlexibleInto(
 		p.requireVP9RecoveryKeyAfterEncodedPacketizationError(err)
 		return packets, payloadBytes, err
 	}
-	p.consumedDropPending = false
-	p.keyFrameRequired = false
+	p.dropState = vp9WebRTCDropNone
+	p.state = vp9WebRTCPacketizerNormal
 	p.commitVP9SpatialSVCWebRTCReferences(r, pictureID)
 	p.commitVP9SpatialSVCLayerCount(r)
 	p.advancePictureID()
@@ -468,18 +482,18 @@ func (p *VP9WebRTCPacketizer) requireVP9RecoveryKeyAfterEncodedPacketizationErro
 	if p == nil || err == nil || errors.Is(err, ErrBufferTooSmall) {
 		return
 	}
-	p.keyFrameRequired = true
+	p.state = vp9WebRTCPacketizerRecoveryKeyRequired
 }
 
 func (p *VP9WebRTCPacketizer) consumeDroppedFrame(r VP9EncodeResult) {
 	signature := r.vp9WebRTCDroppedFrameSignature()
-	if p.consumedDropPending && p.consumedDropSignature == signature {
+	if p.dropState == vp9WebRTCDropConsumed && p.consumedDropSignature == signature {
 		return
 	}
-	p.consumedDropPending = true
+	p.dropState = vp9WebRTCDropConsumed
 	p.consumedDropSignature = signature
 	if vp9WebRTCDroppedFrameNeedsKeyFrame(r) {
-		p.keyFrameRequired = true
+		p.state = vp9WebRTCPacketizerRecoveryKeyRequired
 	}
 	p.advancePictureID()
 }
@@ -488,7 +502,7 @@ func (p *VP9WebRTCPacketizer) requireVP9RecoveryKey(r VP9EncodeResult) error {
 	if p == nil {
 		return ErrInvalidConfig
 	}
-	if !p.keyFrameRequired || vp9WebRTCResultIsRecoveryKey(r) {
+	if p.state == vp9WebRTCPacketizerNormal || vp9WebRTCResultIsRecoveryKey(r) {
 		return nil
 	}
 	return ErrInvalidConfig
@@ -505,9 +519,9 @@ func (p *VP9WebRTCPacketizer) requireVP9SpatialSVCRecoveryKey(
 		return err
 	}
 	if p.haveSVCLayerCount && count != p.svcLayerCount {
-		p.keyFrameRequired = true
+		p.state = vp9WebRTCPacketizerRecoveryKeyRequired
 	}
-	if !p.keyFrameRequired || vp9WebRTCSpatialSVCResultIsRecoveryKey(r) {
+	if p.state == vp9WebRTCPacketizerNormal || vp9WebRTCSpatialSVCResultIsRecoveryKey(r) {
 		return nil
 	}
 	return ErrInvalidConfig

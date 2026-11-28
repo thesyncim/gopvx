@@ -69,6 +69,23 @@ const (
 // get_estimated_pred (vp9_encodeframe.c:5103 — uint8_t *est_pred =
 // (uint8_t *)vpx_memalign(32, 64 * 64);). govpx allocates fresh per
 // invocation to avoid encoder-level state.
+type vp9MLPartitionPhase uint8
+
+const (
+	vp9MLPartitionStale             vp9MLPartitionPhase = iota // unpopulated this frame
+	vp9MLPartitionUnavailable                                  // attempted this frame; estPred unavailable
+	vp9MLPartitionReady                                        // estPred ready; pickPred not populated
+	vp9MLPartitionReadyWithPickPred                            // estPred and pickPred both ready
+)
+
+func (c *vp9MLPartitionContext) isReady() bool {
+	return c != nil && (c.phase == vp9MLPartitionReady || c.phase == vp9MLPartitionReadyWithPickPred)
+}
+
+func (c *vp9MLPartitionContext) hasPickPred() bool {
+	return c != nil && c.phase == vp9MLPartitionReadyWithPickPred
+}
+
 type vp9MLPartitionContext struct {
 	// estPred is the 64x64 luma prediction buffer get_estimated_pred
 	// populated for this SB. Indexed row*64+col (stride 64).
@@ -78,8 +95,7 @@ type vp9MLPartitionContext struct {
 	// nonrd_pick_partition walks leaves with reuse_inter_pred_sby enabled.
 	// It starts as the current reconstructed SB window and is updated by
 	// pickmode candidate selection; intra fallback reads its left/above edges.
-	pickPred      [64 * 64]uint8
-	pickPredReady bool
+	pickPred [64 * 64]uint8
 
 	// SB-aligned origin (the BLOCK_64X64 top-left mi-row/col).
 	sbMiRow int
@@ -100,11 +116,6 @@ type vp9MLPartitionContext struct {
 	// libvpx oxcf.speed (libvpx vp9_encodeframe.c:4549 — threshold gate).
 	speed int
 
-	// Per-SB ready flag. False when get_estimated_pred could not fill
-	// estPred (e.g. missing reference). When false the ML picker returns
-	// -1 from ml_predict_var_partitioning for every level.
-	ready bool
-
 	// The source, estPred, qindex and speed are fixed for this frame's SB.
 	// Keep the 1 + 4 + 16 square-node classifier results so pickmode's
 	// pred_pixel_ready query reuses the partition walk's result. libvpx
@@ -113,8 +124,8 @@ type vp9MLPartitionContext struct {
 	predictResult [21]vp9MLPredictResult
 	predictValid  uint32
 
-	// frameValid marks the per-frame slot as populated; reset every frame.
-	frameValid bool
+	// phase tracks this SB's ML partition population state; reset to Stale every frame.
+	phase vp9MLPartitionPhase
 }
 
 type vp9MLPickPredSnapshot struct {
@@ -136,7 +147,7 @@ func (e *VP9Encoder) saveVP9MLPickPredSnapshot(inter *vp9InterEncodeState,
 	}
 	snap := vp9MLPickPredSnapshot{
 		ctx:   ctx,
-		ready: ctx.pickPredReady,
+		ready: ctx.hasPickPred(),
 		ok:    true,
 	}
 	copy(snap.pred[:], ctx.pickPred[:])
@@ -148,7 +159,13 @@ func (e *VP9Encoder) restoreVP9MLPickPredSnapshot(snap vp9MLPickPredSnapshot) {
 		return
 	}
 	copy(snap.ctx.pickPred[:], snap.pred[:])
-	snap.ctx.pickPredReady = snap.ready
+	if snap.ctx.isReady() {
+		if snap.ready {
+			snap.ctx.phase = vp9MLPartitionReadyWithPickPred
+		} else {
+			snap.ctx.phase = vp9MLPartitionReady
+		}
+	}
 }
 
 // vp9MLPartitionBorder is the per-side edge-replication padding the ML
@@ -194,7 +211,7 @@ func (e *VP9Encoder) vp9ResetMLPartitionCache(miRows, miCols int) {
 	} else {
 		e.mlPartitionCtx = e.mlPartitionCtx[:need]
 		for i := range e.mlPartitionCtx {
-			e.mlPartitionCtx[i].frameValid = false
+			e.mlPartitionCtx[i].phase = vp9MLPartitionStale
 			e.mlPartitionCtx[i].predictValid = 0
 		}
 	}
@@ -236,17 +253,16 @@ func (e *VP9Encoder) vp9MLPickPartitionEntry(inter *vp9InterEncodeState,
 		return nil
 	}
 	ctx := &e.mlPartitionCtx[idx]
-	if ctx.frameValid {
-		if !ctx.ready {
+	if ctx.phase != vp9MLPartitionStale {
+		if !ctx.isReady() {
 			return nil
 		}
 		return ctx
 	}
-	// Mark frame-valid up-front; on failure we leave ready=false and
+	// Mark attempted up-front; on failure we leave phase=Unavailable and
 	// subsequent calls return nil without re-attempting the
 	// get_estimated_pred work.
-	ctx.frameValid = true
-	ctx.ready = false
+	ctx.phase = vp9MLPartitionUnavailable
 
 	src, srcStride, srcW, srcH := vp9EncoderSourcePlane(inter.img, 0)
 	if len(src) == 0 || srcStride <= 0 {
@@ -272,7 +288,7 @@ func (e *VP9Encoder) vp9MLPickPartitionEntry(inter *vp9InterEncodeState,
 	ctx.sbMiCol = sbMiCol
 	ctx.baseQindex = inter.baseQindex
 	ctx.speed = speed
-	ctx.pickPredReady = false
+	pickPredPopulated := false
 
 	// libvpx get_estimated_pred uses LAST_FRAME (with possible GOLDEN/ALTREF
 	// hijack) and runs int-pro motion_estimation on a per-SB sub-bsize
@@ -302,7 +318,7 @@ func (e *VP9Encoder) vp9MLPickPartitionEntry(inter *vp9InterEncodeState,
 				ctx.pickPred[py*64+px] = recon[sy*reconStride+sx]
 			}
 		}
-		ctx.pickPredReady = true
+		pickPredPopulated = true
 	}
 
 	paddedRef, paddedRefStride, refOriginX, refOriginY, _, _, refOK :=
@@ -371,7 +387,11 @@ func (e *VP9Encoder) vp9MLPickPartitionEntry(inter *vp9InterEncodeState,
 			e.varPartSBPredLast[idx] = intProMV
 		}
 	}
-	ctx.ready = true
+	if pickPredPopulated {
+		ctx.phase = vp9MLPartitionReadyWithPickPred
+	} else {
+		ctx.phase = vp9MLPartitionReady
+	}
 	return ctx
 }
 
@@ -391,7 +411,7 @@ func (e *VP9Encoder) vp9MLPickPartitionEntry(inter *vp9InterEncodeState,
 func vp9MLPredictVarPartitioning(bsize common.BlockSize, miRow, miCol int,
 	src []uint8, ctx *vp9MLPartitionContext,
 ) vp9MLPredictResult {
-	if ctx == nil || !ctx.ready {
+	if !ctx.isReady() {
 		return vp9MLPredictNone1
 	}
 
@@ -518,7 +538,7 @@ func vp9MLPredictVarPartitioning(bsize common.BlockSize, miRow, miCol int,
 func vp9MLPredictVarPartitioningCached(bsize common.BlockSize, miRow, miCol int,
 	src []uint8, ctx *vp9MLPartitionContext,
 ) vp9MLPredictResult {
-	if ctx == nil || !ctx.ready {
+	if !ctx.isReady() {
 		return vp9MLPredictNone1
 	}
 	row, col := miRow&7, miCol&7
@@ -628,7 +648,7 @@ func vp9PredVariance(src []uint8, srcStride int, srcX, srcY int,
 func (e *VP9Encoder) vp9NonrdPickPartition(ctx *vp9MLPartitionContext,
 	miRows, miCols, miRow, miCol int, bsize common.BlockSize,
 ) (common.BlockSize, bool) {
-	if ctx == nil || !ctx.ready {
+	if !ctx.isReady() {
 		return common.BlockInvalid, false
 	}
 
@@ -977,7 +997,7 @@ func (e *VP9Encoder) scoreVP9NonrdMLPartitionTree(
 		return vp9InterPartitionRD{}, false
 	}
 	ctx := e.vp9MLPickPartitionEntry(inter, miRows, miCols, miRow, miCol)
-	if ctx == nil || !ctx.ready {
+	if !ctx.isReady() {
 		return vp9InterPartitionRD{}, false
 	}
 	picked, ok := e.vp9NonrdPickPartition(ctx, miRows, miCols, miRow,
