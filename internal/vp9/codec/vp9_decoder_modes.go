@@ -10,6 +10,7 @@ import (
 	vp9dec "github.com/thesyncim/govpx/internal/vp9/decoder"
 	"github.com/thesyncim/govpx/internal/vp9/tables"
 	"github.com/thesyncim/govpx/internal/vpx/buffers"
+	"github.com/thesyncim/govpx/internal/vpx/codecapi"
 )
 
 // parseVP9IntraModeTiles consumes the tile mode-info and residual-token
@@ -830,7 +831,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictBlock(
 			return false
 		}
 		ref := d.vp9PredictRefFrame(refSlot)
-		if ref == nil || !ref.valid {
+		if !vp9RefMatchesHeaderFormat(ref, hdr) {
 			return false
 		}
 		if ref.img.Width == int(hdr.Width) && ref.img.Height == int(hdr.Height) {
@@ -1058,7 +1059,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictBlock(
 				return false
 			}
 			ref := d.vp9PredictRefFrame(refSlot)
-			if ref == nil || !ref.valid {
+			if !vp9RefMatchesHeaderFormat(ref, hdr) {
 				return false
 			}
 			var sf *vp9dec.ScaleFactors
@@ -1253,7 +1254,7 @@ func (d *VP9Decoder) reconstructVP9InterPredictLumaTo(
 			return false
 		}
 		ref := d.vp9PredictRefFrame(refSlot)
-		if ref == nil || !ref.valid {
+		if !vp9RefMatchesHeaderFormat(ref, hdr) {
 			return false
 		}
 		sf := d.vp9ScaleFactorsFor(ref.img.Width, ref.img.Height,
@@ -1397,6 +1398,21 @@ func (d *VP9Decoder) vp9ScaleFactorsFor(otherW, otherH, thisW, thisH int) *vp9de
 	e.otherW, e.otherH, e.thisW, e.thisH = otherW, otherH, thisW, thisH
 	vp9dec.SetupScaleFactorsForFrame(&e.sf, otherW, otherH, thisW, thisH)
 	return &e.sf
+}
+
+func vp9RefMatchesHeaderFormat(ref *vp9ReferenceFrame, hdr *vp9dec.UncompressedHeader) bool {
+	if ref == nil || !ref.valid {
+		return false
+	}
+	if hdr == nil || hdr.BitDepthColor.BitDepth == 0 {
+		return true
+	}
+	wantSub := codecapi.ChromaSubsamplingFromShifts(
+		hdr.BitDepthColor.SubsamplingX, hdr.BitDepthColor.SubsamplingY)
+	if ref.img.Subsampling != wantSub {
+		return false
+	}
+	return ref.bitDepthValue() == int(hdr.BitDepthColor.BitDepth)
 }
 
 func (d *VP9Decoder) vp9PredictRefFrame(slot int) *vp9ReferenceFrame {
